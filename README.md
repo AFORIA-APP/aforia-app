@@ -2,7 +2,7 @@
 
 Sistema de reservas y operación de mesas para restaurantes, con el salón representado como **maqueta 3D** (Three.js) y registro de **cada hito de tiempo** para análisis.
 
-Es un único archivo `index.html`: se abre directo en el navegador o se publica con GitHub Pages. Los datos se guardan en el navegador (localStorage) y se pueden exportar.
+Es un único archivo `SMR.html`: se abre directo en el navegador o se publica con GitHub Pages. Los datos se guardan en el navegador (localStorage) y se pueden exportar.
 
 ## Qué mide
 
