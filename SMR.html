@@ -41,6 +41,23 @@ input,select,textarea{font:inherit;color:inherit}
 .sede-btn h2{margin:0;font-size:30px;font-weight:800}
 .sede-btn small{color:#94a3b8}
 
+/* ---------- acceso (nube) ---------- */
+.auth{background:#0f172a;border:1px solid #ffffff14;border-radius:28px;padding:28px;max-width:400px;margin:0 auto;text-align:left;color:#fff;display:flex;flex-direction:column;gap:12px}
+.auth h2{margin:0;font-size:22px}
+.auth p{margin:0!important;font-size:13px;color:#94a3b8}
+.auth label{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:700;color:#cbd5e1}
+.auth input{background:#020617;border:1px solid #334155;border-radius:12px;padding:11px 12px;color:#fff;font-size:14px}
+.auth input:focus{outline:2px solid #3b82f6;border-color:#3b82f6}
+.auth .btn{width:100%;padding:11px}
+.auth .lnk{background:none;border:0;color:#93c5fd;font-size:12px;padding:0;text-align:left}
+.auth .err{color:#fca5a5;font-size:13px;min-height:1em}
+.auth .ok{color:#86efac;font-size:13px}
+.neg-t{color:#94a3b8;font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:.08em;margin:26px 0 12px}
+.splash-foot{margin-top:28px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+.splash-foot .btn{background:#ffffff10;color:#fff;border-color:#ffffff20}
+#sync-st.ok{background:#dcfce7;color:#166534} #sync-st.pend{background:#e0f2fe;color:#075985} #sync-st.err{background:#fee2e2;color:#991b1b}
+.rol-pill{display:inline-block;margin-top:4px;font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.06em;background:#ffffff1a;border-radius:99px;padding:2px 8px}
+
 /* ---------- layout ---------- */
 #app{display:grid;grid-template-columns:232px 1fr;height:100vh}
 #nav{background:var(--side);color:#fff;display:flex;flex-direction:column;min-height:0}
@@ -251,7 +268,7 @@ svg.chart .hit:hover{fill:#0f172a08}
 <body class="t-vistamare">
 
 <div id="splash">
-  <div>
+  <div id="splash-in">
     <h1>SMR <span>ENTERPRISE</span></h1>
     <p>Maqueta 3D · Reservas · Operación · Analítica</p>
     <div class="sedes">
@@ -263,7 +280,7 @@ svg.chart .hit:hover{fill:#0f172a08}
 
 <div id="app">
   <aside id="nav">
-    <div class="brand"><div class="logo">SMR</div><div><b id="sede-nombre">—</b><button data-act="cambiarSede">🔄 Cambiar sede</button></div></div>
+    <div class="brand"><div class="logo" id="logo">SMR</div><div><b id="sede-nombre">—</b><button data-act="cambiarSede" id="btn-cambiar">🔄 Cambiar sede</button><span class="rol-pill" id="rol-pill" hidden></span></div></div>
     <nav>
       <button class="nv on" data-act="view" data-v="sala"><span class="ic">🧊</span><span>Sala 3D</span><span class="bd" id="bd-sala"></span></button>
       <button class="nv" data-act="view" data-v="reservas"><span class="ic">📅</span><span>Reservas</span><span class="bd" id="bd-reservas"></span></button>
@@ -275,12 +292,14 @@ svg.chart .hit:hover{fill:#0f172a08}
     <div class="nav-foot">
       <small>Venta del día</small><b id="venta-hoy">$0</b>
       <small id="cub-hoy">0 cubiertos</small>
+      <button class="btn sm" id="btn-salir" data-act="salir" hidden style="margin-top:12px;background:#ffffff10;color:#fff;border-color:#ffffff20;width:100%">Cerrar sesión</button>
     </div>
   </aside>
 
   <main>
     <header id="top">
       <h1 id="view-title">Sala 3D</h1>
+      <span id="sync-st" class="pill" hidden></span>
       <div class="clock"><span id="reloj">--:--</span><small id="fecha-hoy"></small><span id="sim-badge" class="pill" hidden></span></div>
       <button class="btn" id="sim-btn" data-act="simToggle" title="Genera clientes, pedidos y pagos automáticamente">▶ Simular servicio</button>
       <select class="in" id="sim-speed" data-chg="simSpeed" title="Velocidad del reloj">
@@ -322,6 +341,7 @@ svg.chart .hit:hover{fill:#0f172a08}
 <div id="toast"></div>
 <input type="file" id="file-import" accept="application/json" hidden data-chg="importar">
 
+<script src="config.js" onerror="void 0"></script>
 <script type="module">
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -333,7 +353,7 @@ import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 let uidN = Math.floor(Math.random() * 1e6);
-const uid = () => (Date.now() % 1e9).toString(36) + (++uidN).toString(36);
+const uid = () => globalThis.crypto?.randomUUID ? crypto.randomUUID().replace(/-/g, '').slice(0, 20) : (Date.now() % 1e9).toString(36) + (++uidN).toString(36) + Math.random().toString(36).slice(2, 8);
 const MIN = 60000, HORA = 3600000, DIA = 86400000;
 const pad = n => String(n).padStart(2, '0');
 const dkey = ts => { const d = new Date(ts); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
@@ -460,15 +480,21 @@ function migrarV3(S) {
   } catch (e) { console.warn('No se pudo migrar V3', e); }
 }
 
+const CFG = window.SMR_CONFIG || {};
+const NUBE = !!(CFG.supabaseUrl && CFG.supabaseKey);
 let S;
-try { S = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { S = null; }
-if (!S || !S.sedes) { S = seed(); migrarV3(S); }
+if (NUBE) S = { v: 1, sede: null, sedes: {}, reloj: null };
+else {
+  try { S = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { S = null; }
+  if (!S || !S.sedes) { S = seed(); migrarV3(S); }
+}
 if (S.reloj) { const off = Math.max(0, S.reloj.sim - S.reloj.real); Clock.set(Date.now() + off); }
 
 const D = () => S.sedes[S.sede];
 let VER = 0;
 let saveTimer = null;
 function save() {
+  if (NUBE) { Nube.programar(); return; }
   if (saveTimer) return;
   saveTimer = setTimeout(() => {
     saveTimer = null; S.reloj = { sim: Clock.now(), real: Date.now() };
@@ -477,8 +503,8 @@ function save() {
   }, 1200);
 }
 let pendRender = false;
-function changed() {
-  VER++; save();
+function changed(remoto) {
+  VER++; if (!remoto) save();
   if (!pendRender) { pendRender = true; requestAnimationFrame(() => { pendRender = false; refrescarUI(); }); }
 }
 
@@ -1046,6 +1072,7 @@ function tickReloj() {
 }
 
 function irVista(v) {
+  if (!vistaPermitida(v)) v = vistasRol()[0];
   VISTA = v; $$('.nv').forEach(b => b.classList.toggle('on', b.dataset.v === v));
   $$('.view').forEach(s => s.classList.toggle('on', s.id === 'v-' + v));
   $('#view-title').textContent = TITULOS[v];
@@ -1507,7 +1534,7 @@ const fmin = ms => ms == null || isNaN(ms) ? '' : (ms / MIN).toFixed(1).replace(
 function descargar(nombre, txt, tipo = 'text/csv;charset=utf-8') { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([tipo.startsWith('text/csv') ? '﻿' + txt : txt], { type: tipo })); a.download = nombre; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
 const csv = rows => rows.map(r => r.map(c => { const s = String(c ?? ''); return /[;"\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }).join(';')).join('\n');
 function exportar(tipo) {
-  const d = D(), [desde, hasta] = rangoFechas(), inR = f => f >= desde && f <= hasta, sede = SEDES[S.sede].nombre;
+  const d = D(), [desde, hasta] = rangoFechas(), inR = f => f >= desde && f <= hasta, sede = SEDES[S.sede]?.nombre || '';
   const V = d.visitas.filter(v => inR(dkey(v.t.sentado))), nm = id => mesaById(d, id)?.nro ?? '', zn = id => zonaById(d, id)?.nombre ?? '';
   let rows;
   if (tipo === 'visitas') rows = [['visita_id', 'sede', 'fecha', 'zona', 'mesa', 'personas', 'origen', 'cliente', 'mesero', 'llegada', 'sentado', 'primer_pedido', 'cuenta', 'pago', 'salida', 'mesa_lista', 'espera_min', 'sentado_a_pedido_min', 'ocupacion_min', 'cuenta_a_pago_min', 'limpieza_min', 'pedidos', 'items', 'total', 'propina', 'metodo_pago', 'estado', 'demo'],
@@ -1520,7 +1547,7 @@ function exportar(tipo) {
     ...d.reservas.filter(r => inR(r.fecha)).map(r => [r.id, sede, r.fecha, r.hora, r.nombre, r.tel, r.email, r.pax, nm(r.mesaId), nm(r.mesaReal), r.canal, r.estado, fts(r.creada), r.creada ? ((resTs(r) - r.creada) / HORA).toFixed(1).replace('.', ',') : '', fts(r.llegada), fmin(r.llegada && r.llegada - resTs(r)), r.notas])];
   else rows = [['espera_id', 'sede', 'fecha', 'cliente', 'telefono', 'personas', 'llegada', 'cotizado_min', 'estado', 'sentado', 'salida', 'espera_real_min', 'diferencia_min'],
     ...d.espera.filter(e => inR(dkey(e.llegada))).map(e => { const real = (e.sentado || e.salida) ? ((e.sentado || e.salida) - e.llegada) : null; return [e.id, sede, dkey(e.llegada), e.nombre, e.tel, e.pax, fts(e.llegada), e.cotizado, e.estado, fts(e.sentado), fts(e.salida), fmin(real), real != null ? (real / MIN - e.cotizado).toFixed(1).replace('.', ',') : '']; })];
-  descargar(`smr_${S.sede}_${tipo}_${desde}_${hasta}.csv`, csv(rows));
+  descargar(`smr_${(SEDES[S.sede]?.nombre || S.sede).replace(/\W+/g, '_').toLowerCase()}_${tipo}_${desde}_${hasta}.csv`, csv(rows));
 }
 
 /* ---------------- CONFIGURACIÓN ---------------- */
@@ -1544,17 +1571,24 @@ function renderConfig() {
       ${d.config.servicios.map((s, i) => `<div class="row" style="margin-bottom:6px"><b style="width:80px">${i ? 'Cena' : 'Almuerzo'}</b><input type="time" class="in" value="${s.ini}" data-chg="servProp" data-i="${i}" data-k="ini"> a <input type="time" class="in" value="${s.fin}" data-chg="servProp" data-i="${i}" data-k="fin"></div>`).join('')}
       <h3 style="margin-top:18px">Umbrales de alerta (minutos)</h3><p class="sub">Las etiquetas de la maqueta se ponen amarillas al superarlos y rojas al superar 1,5×.</p>
       <div class="form">${[['sinPedido', 'Sentado sin pedido'], ['cocinaExtra', 'Cocina: extra sobre prep.'], ['servir', 'Listo sin servir'], ['cuenta', 'Cuenta sin pagar'], ['limpieza', 'Mesa sin limpiar']].map(([k, l]) => `<label class="f">${l}<input type="number" min="1" value="${u[k]}" data-chg="umbral" data-k="${k}"></label>`).join('')}</div></div>
-    <div class="card span2"><h3>Datos</h3><p class="sub">Todo se guarda en este navegador (localStorage · ${(bytes / 1024 / 1024).toFixed(2).replace('.', ',')} MB usados). Exporta un respaldo para moverlo a otro equipo.</p>
+    ${NUBE ? `<div class="card"><h3>Negocio y marca</h3><p class="sub">El nombre y el color se aplican en toda la aplicación para tu equipo.</p>
+      <div class="form"><label class="f full">Nombre del negocio<input id="mk-negocio" value="${esc(Nube.negocio?.nombre || '')}"></label>
+      <label class="f">Nombre de este local<input id="mk-local" value="${esc(SEDES[S.sede]?.nombre || '')}"></label>
+      <label class="f">Color de marca<input id="mk-color" type="color" value="${esc(SEDES[S.sede]?.color || '#1d4ed8')}" style="height:42px;padding:4px"></label></div>
+      <button class="btn pri" style="margin-top:10px" data-act="marcaGuardar">Guardar marca</button></div>
+    <div class="card"><h3>Equipo y accesos</h3><p class="sub">Invita por correo y asigna un rol: cada rol ve solo lo que necesita.</p><div id="cfg-equipo" class="muted">Cargando…</div></div>` : ''}
+    <div class="card span2"><h3>Datos</h3><p class="sub">${NUBE ? 'Los datos se guardan en la nube y se sincronizan en tiempo real con todos los equipos del local.' : `Todo se guarda en este navegador (localStorage · ${(bytes / 1024 / 1024).toFixed(2).replace('.', ',')} MB usados). Exporta un respaldo para moverlo a otro equipo.`}</p>
       <div class="row">
         <button class="btn pri" data-act="genDemo" data-n="30">Generar 30 días de historial demo</button>
         <button class="btn" data-act="genDemo" data-n="14">Generar 14 días</button>
         <button class="btn" data-act="borrarDemo">Borrar datos demo</button>
         <span style="flex:1"></span>
         <button class="btn" data-act="backup">⬇ Respaldo JSON</button>
-        <button class="btn" data-act="importarClick">⬆ Restaurar respaldo</button>
-        <button class="btn dng" data-act="resetTodo">Reiniciar todo</button>
+        ${NUBE ? '' : `<button class="btn" data-act="importarClick">⬆ Restaurar respaldo</button>
+        <button class="btn dng" data-act="resetTodo">Reiniciar todo</button>`}
         <button class="btn" data-act="horaReal">🕒 Volver a hora real</button>
       </div></div></div>`;
+  if (NUBE) renderEquipo();
 }
 
 const RENDER = {
@@ -1582,14 +1616,20 @@ function checkin(r) {
   changed(); toast(`${r.nombre} sentado en Mesa ${m.nro}`);
 }
 const UI = {
-  sede(el) {
-    S.sede = el.dataset.s; document.body.className = SEDES[S.sede].tema; $('#sede-nombre').textContent = SEDES[S.sede].nombre;
+  async sede(el) {
+    const id = el.dataset.s;
+    if (NUBE) {
+      el.disabled = true; const h = el.querySelector('small'); if (h) h.textContent = 'Cargando…';
+      try { await Nube.cargarLocal(id); }
+      catch (e) { console.error(e); toast('No se pudo cargar el local: ' + (e.message || e)); el.disabled = false; if (h) h.textContent = 'Reintentar'; return; }
+    }
+    S.sede = id; aplicarTema(); $('#sede-nombre').textContent = SEDES[S.sede].nombre;
     $('#splash').hidden = true; cerrarVisitasViejas(); rebuildAct(); SIM.motor = null; SIM.last = null; SEL = null; EDIT_SEL = null; RES_FECHA = null;
     $$('.view').forEach(v => delete v.dataset.built);
     if (S.nuevo) { delete S.nuevo; generarHistorial(21); toast('Se generaron 21 días de datos demo para la analítica (puedes borrarlos en Configuración).'); }
-    G.zonaBuilt = null; irVista(VISTA); changed();
+    aplicarRol(); G.zonaBuilt = null; irVista(VISTA); changed();
   },
-  cambiarSede() { $('#splash').hidden = false; cerrarDrawer(); },
+  cambiarSede() { if (NUBE) { Nube.salirLocal(); pantallaLocales(); } $('#splash').hidden = false; cerrarDrawer(); },
   view(el) { irVista(el.dataset.v); },
   simToggle() {
     SIM.on = !SIM.on; SIM.last = null;
@@ -1605,7 +1645,7 @@ const UI = {
     if (!target) return; Clock.set(target); SIM.last = target; changed(); tickReloj(); toast('Reloj adelantado a ' + hhmm(target) + ' del ' + dkey(target));
   },
   horaReal() { if (!confirm('¿Volver el reloj a la hora real? Los registros con hora futura se mantienen.')) return; Clock.set(Date.now()); Clock.setSpeed(1); $('#sim-speed').value = '1'; SIM.last = null; changed(); tickReloj(); },
-  zona(el) { D().zonaActual = el.dataset.id; EDIT_SEL = null; cerrarDrawer(); construirZona(true); changed(); },
+  zona(el) { D().zonaActual = el.dataset.id; if (NUBE) localStorage.setItem('SMR_ZONA_' + S.sede, el.dataset.id); EDIT_SEL = null; cerrarDrawer(); construirZona(true); changed(); },
   nuevaZona() { const n = prompt('Nombre de la nueva zona:'); if (!n) return; const z = { id: uid(), nombre: n, ancho: 18, fondo: 12, piso: 'madera', tipo: 'interior', barra: false, plantas: true }; D().zonas.push(z); D().zonaActual = z.id; construirZona(true); changed(); },
   delZona() { const d = D(), z = zonaActual(); if (d.zonas.length < 2) return; if (d.mesas.some(m => m.zonaId === z.id && ACT.get(m.id))) return toast('Hay mesas ocupadas en esta zona.'); if (!confirm(`¿Eliminar la zona “${z.nombre}” y sus mesas? El historial se conserva.`)) return; d.mesas = d.mesas.filter(m => m.zonaId !== z.id); d.zonas = d.zonas.filter(x => x !== z); d.zonaActual = d.zonas[0].id; construirZona(true); changed(); },
   zonaProp(el) { const z = zonaActual(), k = el.dataset.k; z[k] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? clamp(+el.value, +el.min, +el.max) : el.value;
@@ -1690,11 +1730,397 @@ const UI = {
   importar(el) { const f = el.files[0]; if (!f) return; f.text().then(t => { const x = JSON.parse(t); if (!x.sedes) throw new Error('formato'); x.sede = S.sede; S = x; rebuildAct(); changed(); construirZona(true); renderConfig(); toast('Respaldo restaurado'); }).catch(() => toast('Archivo inválido')); el.value = ''; },
   resetTodo() { if (!confirm('Esto borra TODO (planos, carta, reservas e historial) de ambas sedes. ¿Seguro?')) return; localStorage.removeItem(KEY); location.reload(); },
 };
+/* =====================================================================
+   NUBE (Supabase): acceso, roles, carga y sincronización en tiempo real
+   ===================================================================== */
+const ROLES = { dueno: 'Dueño', admin: 'Administrador', cajero: 'Cajero', anfitrion: 'Anfitrión', mesero: 'Mesero', cocina: 'Cocina' };
+const TODAS_VISTAS = ['sala', 'reservas', 'espera', 'cocina', 'analitica', 'config'];
+const VISTAS_ROL = { dueno: TODAS_VISTAS, admin: TODAS_VISTAS, cajero: ['sala', 'reservas', 'espera', 'cocina', 'analitica'], anfitrion: ['sala', 'reservas', 'espera'], mesero: ['sala', 'espera', 'cocina'], cocina: ['cocina'] };
+const COLECCIONES = [['zonas', 'zonas'], ['mesas', 'mesas'], ['carta', 'productos'], ['staff', 'personal'], ['reservas', 'reservas'], ['espera', 'espera'], ['visitas', 'visitas']];
+const TABLAS_CONFIG = ['zonas', 'mesas', 'productos', 'personal'];
+const COL_DE = Object.fromEntries(COLECCIONES.map(([c, t]) => [t, c]));
+const esAdmin = () => !NUBE || ['dueno', 'admin'].includes(Nube.rol);
+const vistasRol = () => NUBE ? (VISTAS_ROL[Nube.rol] || ['sala']) : TODAS_VISTAS;
+const vistaPermitida = v => vistasRol().includes(v);
+
+/* JSON con claves ordenadas: la base (jsonb) reordena las claves, así se comparan bien */
+function canon(o) {
+  if (o === null || typeof o !== 'object') return JSON.stringify(o) ?? 'null';
+  if (Array.isArray(o)) return '[' + o.map(canon).join(',') + ']';
+  return '{' + Object.keys(o).filter(k => o[k] !== undefined).sort().map(k => JSON.stringify(k) + ':' + canon(o[k])).join(',') + '}';
+}
+function cargarScript(src) { return new Promise((ok, mal) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => mal(new Error('No se pudo cargar ' + src)); document.head.appendChild(s); }); }
+function plantillaLocal() {
+  const t = seed().sedes.vistamare;
+  t.staff = ['Mesero 1', 'Mesero 2'].map(nombre => ({ id: uid(), nombre }));
+  return t;
+}
+
+const Nube = {
+  sb: null, user: null, miembros: [], locales: [], local: null, rol: null, negocio: null,
+  snap: new Map(), cfgSnap: '', canal: null, timer: null, enviando: false, otraVez: false, pendPed: new Map(),
+
+  async iniciar() {
+    $('#splash-in').innerHTML = `<h1>SMR <span>ENTERPRISE</span></h1><p>Conectando…</p>`;
+    try {
+      if (!window.supabase?.createClient) await cargarScript('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/dist/umd/supabase.js');
+      this.sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey);
+    } catch (e) { $('#splash-in').innerHTML = `<h1>SMR <span>ENTERPRISE</span></h1><p>No se pudo conectar: ${esc(e.message)}. Revisa tu internet y recarga.</p>`; return; }
+    this.sb.auth.onAuthStateChange((ev) => {
+      if (ev === 'PASSWORD_RECOVERY') pantallaLogin('nueva');
+      if (ev === 'SIGNED_OUT') location.reload();
+    });
+    const { data } = await this.sb.auth.getSession();
+    if (data?.session && !/type=recovery/.test(location.hash)) { this.user = data.session.user; await this.despuesLogin(); }
+    else if (!/type=recovery/.test(location.hash)) pantallaLogin('entrar');
+  },
+  async despuesLogin() {
+    $('#btn-salir').hidden = false;
+    try {
+      await this.sb.rpc('aceptar_invitaciones');
+      await this.cargarMembresias();
+    } catch (e) { console.error(e); return pantallaError('No se pudo leer tu cuenta: ' + (e.message || e) + '. ¿Ejecutaste el archivo supabase/schema.sql en Supabase?'); }
+    if (!this.miembros.length) return pantallaCrearNegocio();
+    pantallaLocales();
+  },
+  async cargarMembresias() {
+    const m = await this.sb.from('miembros').select('negocio_id, rol, nombre, email, negocios(id, nombre, marca)').eq('user_id', this.user.id);
+    if (m.error) throw m.error;
+    this.miembros = m.data || [];
+    const ids = this.miembros.map(x => x.negocio_id);
+    if (!ids.length) { this.locales = []; return; }
+    const l = await this.sb.from('locales').select('*').in('negocio_id', ids).order('creado');
+    if (l.error) throw l.error;
+    this.locales = l.data || [];
+  },
+  async traer(t, localId) {
+    const out = [];
+    for (let a = 0; ; a += 1000) {
+      const { data, error } = await this.sb.from(t).select('*').eq('local_id', localId).range(a, a + 999);
+      if (error) throw error;
+      out.push(...data); if (data.length < 1000) break;
+    }
+    return out;
+  },
+  async cargarLocal(id) {
+    const loc = this.locales.find(l => l.id === id); if (!loc) throw new Error('Local no encontrado');
+    const mem = this.miembros.find(m => m.negocio_id === loc.negocio_id);
+    this.local = loc; this.rol = mem.rol; this.negocio = mem.negocios; this.snap = new Map(); this.pendPed = new Map();
+    const d = sedeBase();
+    if (loc.config && Object.keys(loc.config).length) d.config = { ...d.config, ...loc.config };
+    const tablas = ['zonas', 'mesas', 'productos', 'personal', 'reservas', 'espera', 'visitas', 'pedidos'];
+    const filas = await Promise.all(tablas.map(t => this.traer(t, id)));
+    const R = Object.fromEntries(tablas.map((t, i) => [t, filas[i]]));
+    for (const t of tablas) for (const r of R[t]) this.snap.set(t + ':' + r.id, canon(r.data));
+    d.zonas = R.zonas.map(r => r.data); d.mesas = R.mesas.map(r => r.data);
+    d.carta = R.productos.map(r => r.data); d.staff = R.personal.map(r => r.data);
+    d.reservas = R.reservas.map(r => r.data); d.espera = R.espera.map(r => r.data);
+    const porVisita = new Map();
+    for (const p of R.pedidos) { let a = porVisita.get(p.visita_id); if (!a) porVisita.set(p.visita_id, a = []); a.push(p.data); }
+    d.visitas = R.visitas.map(r => ({ ...r.data, pedidos: (porVisita.get(r.id) || []).sort((a, b) => a.ts - b.ts) })).sort((a, b) => a.t.sentado - b.t.sentado);
+    d.espera.sort((a, b) => a.llegada - b.llegada);
+    this.cfgSnap = canon(d.config);
+    if (!d.zonas.length && !d.mesas.length && esAdmin()) {
+      const tpl = plantillaLocal();
+      d.zonas = tpl.zonas; d.mesas = tpl.mesas;
+      if (!d.carta.length) d.carta = tpl.carta;
+      if (!d.staff.length) d.staff = tpl.staff;
+      toast('Local nuevo: se cargó un plano y una carta de ejemplo. Edítalos en “Editar plano” y Configuración.');
+    }
+    if (!d.zonas.length) d.zonas = [{ id: 'sin-zona', nombre: 'Salón', ancho: 18, fondo: 12, piso: 'madera', tipo: 'interior', barra: false, plantas: true }];
+    const za = localStorage.getItem('SMR_ZONA_' + id);
+    d.zonaActual = d.zonas.some(z => z.id === za) ? za : d.zonas[0].id;
+    S.sedes = { [id]: d };
+    SEDES[id] = { nombre: loc.nombre, color: this.negocio?.marca?.color || '#1d4ed8', negocio: this.negocio?.nombre || '' };
+    this.suscribir(id);
+    return d;
+  },
+  salirLocal() {
+    if (this.pendiente()) this.enviar();
+    if (this.canal) { this.sb.removeChannel(this.canal); this.canal = null; }
+    SIM.on = false; $('#sim-btn').textContent = '▶ Simular servicio'; $('#sim-btn').classList.remove('pri');
+  },
+  pendiente() { return !!this.timer || this.enviando; },
+  setEstado(e, msg) {
+    const el = $('#sync-st'); el.hidden = false;
+    el.className = 'pill ' + ({ ok: 'ok', pend: 'pend', err: 'err' }[e] || '');
+    el.textContent = { ok: '☁️ Sincronizado', pend: '⏳ Guardando…', err: '⚠️ Sin sincronizar' }[e];
+    el.title = msg || '';
+  },
+  programar() {
+    if (!this.local) return;
+    clearTimeout(this.timer); this.timer = setTimeout(() => { this.timer = null; this.enviar(); }, 700);
+    this.setEstado('pend');
+  },
+  async enviar() {
+    if (!this.local || !S.sede) return;
+    if (this.enviando) { this.otraVez = true; return; }
+    this.enviando = true; clearTimeout(this.timer); this.timer = null;
+    try {
+      const d = D(), L = this.local.id, vistos = new Set(), up = {};
+      const add = (t, id, data, extra) => {
+        const k = t + ':' + id; vistos.add(k); const c = canon(data);
+        if (this.snap.get(k) !== c) (up[t] ??= []).push({ fila: { local_id: L, id, data, ...extra }, c });
+      };
+      for (const [col, t] of COLECCIONES) for (const it of d[col]) {
+        if (t === 'visitas') { const { pedidos, ...v } = it; add('visitas', it.id, v); for (const p of pedidos) add('pedidos', p.id, p, { visita_id: it.id }); }
+        else add(t, it.id, it);
+      }
+      const del = {};
+      for (const k of this.snap.keys()) if (!vistos.has(k)) { const i = k.indexOf(':'); (del[k.slice(0, i)] ??= []).push(k.slice(i + 1)); }
+      const admin = esAdmin();
+      for (const [t, lista] of Object.entries(up)) {
+        if (!admin && TABLAS_CONFIG.includes(t)) continue;
+        for (let i = 0; i < lista.length; i += 500) {
+          const lote = lista.slice(i, i + 500);
+          const { error } = await this.sb.from(t).upsert(lote.map(x => x.fila), { onConflict: 'local_id,id' });
+          if (error) throw error;
+          for (const x of lote) this.snap.set(t + ':' + x.fila.id, x.c);
+        }
+      }
+      for (const [t, ids] of Object.entries(del)) {
+        if (!admin && TABLAS_CONFIG.includes(t)) continue;
+        for (let i = 0; i < ids.length; i += 200) {
+          const lote = ids.slice(i, i + 200);
+          const { error } = await this.sb.from(t).delete().eq('local_id', L).in('id', lote);
+          if (error) throw error;
+          for (const id of lote) this.snap.delete(t + ':' + id);
+        }
+      }
+      const cfg = canon(d.config);
+      if (cfg !== this.cfgSnap && admin) {
+        const { error } = await this.sb.from('locales').update({ config: d.config }).eq('id', L);
+        if (error) throw error;
+        this.cfgSnap = cfg;
+      }
+      this.setEstado('ok');
+    } catch (e) {
+      console.error('Sincronización', e); this.setEstado('err', e.message || String(e));
+      this.timer = setTimeout(() => { this.timer = null; this.enviar(); }, 5000);
+    } finally {
+      this.enviando = false;
+      if (this.otraVez) { this.otraVez = false; this.programar(); }
+    }
+  },
+  suscribir(id) {
+    if (this.canal) this.sb.removeChannel(this.canal);
+    const ch = this.sb.channel('local-' + id);
+    for (const t of ['locales', 'zonas', 'mesas', 'productos', 'personal', 'reservas', 'espera', 'visitas', 'pedidos'])
+      ch.on('postgres_changes', { event: '*', schema: 'public', table: t, filter: t === 'locales' ? `id=eq.${id}` : `local_id=eq.${id}` }, p => this.remoto(t, p));
+    ch.subscribe(st => {
+      if (st === 'SUBSCRIBED') { if (!this.pendiente()) this.setEstado('ok'); }
+      else if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT') this.setEstado('err', 'Tiempo real desconectado; reintentando');
+    });
+    this.canal = ch;
+  },
+  remoto(t, p) {
+    if (!S.sede || !this.local) return;
+    const d = D();
+    if (t === 'locales') {
+      const n = p.new || {};
+      if (n.config) { const c = canon(n.config); if (c !== this.cfgSnap) { this.cfgSnap = c; d.config = { ...d.config, ...n.config }; } }
+      if (n.nombre) { SEDES[S.sede].nombre = n.nombre; $('#sede-nombre').textContent = n.nombre; }
+      return this.aplicado(false);
+    }
+    const borrar = p.eventType === 'DELETE', row = borrar ? p.old : p.new;
+    if (!row?.id || (row.local_id && row.local_id !== this.local.id)) return;
+    const k = t + ':' + row.id;
+    if (borrar) {
+      if (!this.snap.has(k)) return; this.snap.delete(k);
+      if (t === 'pedidos') { for (const v of d.visitas) { const i = v.pedidos.findIndex(x => x.id === row.id); if (i >= 0) { v.pedidos.splice(i, 1); break; } } }
+      else { const a = d[COL_DE[t]], i = a.findIndex(x => x.id === row.id); if (i >= 0) a.splice(i, 1); }
+    } else {
+      const c = canon(row.data); if (this.snap.get(k) === c) return; this.snap.set(k, c);
+      if (t === 'pedidos') {
+        const v = d.visitas.find(x => x.id === row.visita_id);
+        if (!v) { this.pendPed.set(row.id, row); return; }
+        const i = v.pedidos.findIndex(x => x.id === row.id);
+        if (i >= 0) v.pedidos[i] = row.data; else { v.pedidos.push(row.data); v.pedidos.sort((a, b) => a.ts - b.ts); }
+      } else if (t === 'visitas') {
+        const i = d.visitas.findIndex(x => x.id === row.id);
+        const pend = [...this.pendPed.values()].filter(x => x.visita_id === row.id);
+        pend.forEach(x => this.pendPed.delete(x.id));
+        const nueva = { ...row.data, pedidos: [...(i >= 0 ? d.visitas[i].pedidos : []), ...pend.map(x => x.data)].sort((a, b) => a.ts - b.ts) };
+        if (i >= 0) d.visitas[i] = nueva; else d.visitas.push(nueva);
+      } else {
+        const a = d[COL_DE[t]], i = a.findIndex(x => x.id === row.id);
+        if (i >= 0) a[i] = row.data; else a.push(row.data);
+      }
+    }
+    this.aplicado(t === 'zonas' || t === 'mesas');
+  },
+  aplicado(plano) {
+    rebuildAct();
+    if (plano && !G.drag) G.zonaBuilt = null;
+    changed(true);
+  },
+  /* ---- equipo, locales y marca ---- */
+  async equipo() {
+    const n = this.local.negocio_id;
+    const [m, i] = await Promise.all([
+      this.sb.from('miembros').select('*').eq('negocio_id', n).order('creado'),
+      this.sb.from('invitaciones').select('*').eq('negocio_id', n).order('creado'),
+    ]);
+    if (m.error) throw m.error;
+    return { miembros: m.data || [], invitaciones: i.data || [] };
+  },
+};
+
+/* ---------------- pantallas de acceso ---------------- */
+const LOGO_SPLASH = `<h1>SMR <span>ENTERPRISE</span></h1>`;
+function pantallaLogin(modo) {
+  const t = { entrar: ['Iniciar sesión', 'Entrar', 'login'], registro: ['Crear cuenta', 'Crear cuenta', 'registro'], olvido: ['Recuperar contraseña', 'Enviar enlace', 'olvido'], nueva: ['Nueva contraseña', 'Guardar contraseña', 'nuevaClave'] }[modo];
+  $('#splash').hidden = false;
+  $('#splash-in').innerHTML = `${LOGO_SPLASH}<p>Maqueta 3D · Reservas · Operación · Analítica</p>
+    <form class="auth" data-form="${t[2]}" onsubmit="return false">
+      <h2>${t[0]}</h2>
+      ${modo !== 'nueva' ? `<label>Correo<input type="email" name="email" autocomplete="email" required></label>` : ''}
+      ${modo !== 'olvido' ? `<label>Contraseña<input type="password" name="clave" minlength="8" autocomplete="${modo === 'entrar' ? 'current-password' : 'new-password'}" required></label>` : ''}
+      ${modo === 'registro' ? `<p>Mínimo 8 caracteres. Si te invitaron, usa el mismo correo de la invitación.</p>` : ''}
+      <div class="err" id="auth-msg"></div>
+      <button class="btn pri" data-act="${t[2]}">${t[1]}</button>
+      ${modo === 'entrar' ? `<button class="lnk" data-act="authModo" data-m="registro">¿No tienes cuenta? Crear una</button><button class="lnk" data-act="authModo" data-m="olvido">Olvidé mi contraseña</button>` : ''}
+      ${modo === 'registro' || modo === 'olvido' ? `<button class="lnk" data-act="authModo" data-m="entrar">Ya tengo cuenta: iniciar sesión</button>` : ''}
+    </form>`;
+  $('#splash-in input')?.focus();
+}
+function pantallaError(msg) {
+  $('#splash').hidden = false;
+  $('#splash-in').innerHTML = `${LOGO_SPLASH}<div class="auth"><h2>Algo salió mal</h2><p>${esc(msg)}</p><button class="btn pri" onclick="location.reload()">Reintentar</button><button class="lnk" data-act="salir">Cerrar sesión</button></div>`;
+}
+function pantallaCrearNegocio() {
+  $('#splash').hidden = false;
+  $('#splash-in').innerHTML = `${LOGO_SPLASH}<form class="auth" onsubmit="return false">
+    <h2>Crea tu negocio</h2><p>Quedarás como dueño. Después podrás invitar a tu equipo y agregar más locales.</p>
+    <label>Nombre del negocio<input name="negocio" placeholder="Ej: Restaurante Vista Mare" required></label>
+    <label>Nombre del primer local<input name="local" placeholder="Ej: Casa matriz"></label>
+    <div class="err" id="auth-msg"></div>
+    <button class="btn pri" data-act="crearNegocio">Crear negocio</button>
+    <p>¿Te invitaron a un negocio? Pide que te inviten con el correo <b>${esc(Nube.user?.email || '')}</b> y vuelve a entrar.</p>
+    <button class="lnk" data-act="salir">Cerrar sesión</button></form>`;
+}
+function pantallaLocales() {
+  $('#splash').hidden = false;
+  const grupos = Nube.miembros.map(m => ({ m, locs: Nube.locales.filter(l => l.negocio_id === m.negocio_id) }));
+  $('#splash-in').innerHTML = `${LOGO_SPLASH}<p>${esc(Nube.user?.email || '')}</p>
+    ${grupos.map(({ m, locs }) => `<div class="neg-t">${esc(m.negocios?.nombre || 'Negocio')} · ${ROLES[m.rol]}</div>
+      <div class="sedes">${locs.map(l => `<button class="sede-btn" data-act="sede" data-s="${l.id}"><div>🏠</div><h2>${esc(l.nombre)}</h2><small>Entrar</small></button>`).join('')}
+      ${['dueno', 'admin'].includes(m.rol) ? `<button class="sede-btn" data-act="nuevoLocal" data-n="${m.negocio_id}"><div>＋</div><h2>Nuevo local</h2><small>Agregar sucursal</small></button>` : ''}</div>`).join('')}
+    <div class="splash-foot"><button class="btn" data-act="otroNegocio">Crear otro negocio</button><button class="btn" data-act="salir">Cerrar sesión</button></div>`;
+}
+
+function aplicarTema() {
+  const info = SEDES[S.sede] || {};
+  if (NUBE) {
+    document.body.className = '';
+    document.body.style.setProperty('--brand', info.color || '#1d4ed8');
+    const n = (info.negocio || info.nombre || 'SMR').trim();
+    $('#logo').textContent = n.split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase() || 'SMR';
+    $('#btn-cambiar').textContent = '🔄 Cambiar local';
+  } else document.body.className = info.tema || '';
+}
+function aplicarRol() {
+  const vis = vistasRol();
+  $$('.nv').forEach(b => b.hidden = !vis.includes(b.dataset.v));
+  const admin = esAdmin();
+  $$('[data-act="modo"][data-m="edit"]').forEach(b => b.hidden = !admin);
+  ['#sim-btn', '#sim-speed', '[data-act="simJump"]'].forEach(s => { const e = $(s); if (e) e.hidden = !admin; });
+  const rp = $('#rol-pill'); rp.hidden = !NUBE; rp.textContent = ROLES[Nube.rol] || '';
+  if (!admin && G.modo === 'edit') G.modo = 'op';
+}
+
+async function renderEquipo() {
+  const box = $('#cfg-equipo'); if (!box) return;
+  try {
+    const { miembros, invitaciones } = await Nube.equipo();
+    const rolOpts = sel => Object.entries(ROLES).filter(([k]) => k !== 'dueno').map(([k, l]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${l}</option>`).join('');
+    box.innerHTML = `<table class="t"><thead><tr><th>Persona</th><th>Rol</th><th></th></tr></thead><tbody>
+      ${miembros.map(m => `<tr><td><b>${esc(m.nombre || m.email || '—')}</b><div class="muted" style="font-size:11px">${esc(m.email || '')}${m.user_id === Nube.user.id ? ' · tú' : ''}</div></td>
+        <td>${m.rol === 'dueno' ? 'Dueño' : `<select class="in" data-chg="miembroRol" data-u="${m.user_id}">${rolOpts(m.rol)}</select>`}</td>
+        <td>${m.rol === 'dueno' ? '' : `<button class="btn sm dng" data-act="miembroQuitar" data-u="${m.user_id}">Quitar</button>`}</td></tr>`).join('')}
+      ${invitaciones.map(i => `<tr><td>${esc(i.nombre || i.email)}<div class="muted" style="font-size:11px">${esc(i.email)} · invitación pendiente</div></td><td>${ROLES[i.rol]}</td><td><button class="btn sm dng" data-act="invitacionQuitar" data-id="${i.id}">Anular</button></td></tr>`).join('')}
+      </tbody></table>
+      <div class="form" style="margin-top:12px"><label class="f">Correo<input id="inv-email" type="email" placeholder="persona@correo.cl"></label>
+        <label class="f">Nombre<input id="inv-nombre" placeholder="Opcional"></label>
+        <label class="f full">Rol<select id="inv-rol">${rolOpts('mesero')}</select></label></div>
+      <button class="btn pri" style="margin-top:10px" data-act="invitar">Invitar</button>
+      <p class="muted" style="font-size:12px;margin:10px 0 0">La persona crea su cuenta con ese mismo correo en esta página y entra directo a tu negocio con el rol asignado.</p>`;
+  } catch (e) { box.innerHTML = `<p class="late">No se pudo cargar el equipo: ${esc(e.message || e)}</p>`; }
+}
+
+Object.assign(UI, {
+  authModo(el) { pantallaLogin(el.dataset.m); },
+  async login(el) {
+    const f = el.closest('form'), msg = $('#auth-msg'); if (!f.reportValidity()) return;
+    el.disabled = true; msg.className = 'err'; msg.textContent = '';
+    const { data, error } = await Nube.sb.auth.signInWithPassword({ email: f.email.value.trim(), password: f.clave.value });
+    el.disabled = false;
+    if (error) { msg.textContent = /confirm/i.test(error.message) ? 'Debes confirmar tu correo: revisa tu bandeja de entrada.' : 'Correo o contraseña incorrectos.'; return; }
+    Nube.user = data.user; Nube.despuesLogin();
+  },
+  async registro(el) {
+    const f = el.closest('form'), msg = $('#auth-msg'); if (!f.reportValidity()) return;
+    el.disabled = true; msg.className = 'err'; msg.textContent = '';
+    const { data, error } = await Nube.sb.auth.signUp({ email: f.email.value.trim(), password: f.clave.value, options: { emailRedirectTo: location.origin + location.pathname } });
+    el.disabled = false;
+    if (error) { msg.textContent = error.message; return; }
+    if (data.session) { Nube.user = data.user; Nube.despuesLogin(); }
+    else { msg.className = 'ok'; msg.textContent = 'Cuenta creada. Te enviamos un correo para confirmarla; después inicia sesión.'; }
+  },
+  async olvido(el) {
+    const f = el.closest('form'), msg = $('#auth-msg'); if (!f.reportValidity()) return;
+    const { error } = await Nube.sb.auth.resetPasswordForEmail(f.email.value.trim(), { redirectTo: location.origin + location.pathname });
+    msg.className = error ? 'err' : 'ok'; msg.textContent = error ? error.message : 'Si el correo existe, te llegará un enlace para crear una nueva contraseña.';
+  },
+  async nuevaClave(el) {
+    const f = el.closest('form'), msg = $('#auth-msg'); if (!f.reportValidity()) return;
+    const { data, error } = await Nube.sb.auth.updateUser({ password: f.clave.value });
+    if (error) { msg.textContent = error.message; return; }
+    history.replaceState(null, '', location.pathname); Nube.user = data.user; Nube.despuesLogin();
+  },
+  async salir() { if (Nube.sb) { Nube.salirLocal(); await Nube.sb.auth.signOut(); } location.reload(); },
+  async crearNegocio(el) {
+    const f = el.closest('form'), msg = $('#auth-msg'); if (!f.reportValidity()) return;
+    el.disabled = true;
+    const { error } = await Nube.sb.rpc('crear_negocio', { p_nombre: f.negocio.value.trim(), p_local: f.local.value.trim() });
+    el.disabled = false;
+    if (error) { msg.textContent = error.message; return; }
+    await Nube.cargarMembresias(); pantallaLocales();
+  },
+  otroNegocio() { pantallaCrearNegocio(); },
+  async nuevoLocal(el) {
+    const nombre = prompt('Nombre del nuevo local:'); if (!nombre?.trim()) return;
+    const { error } = await Nube.sb.from('locales').insert({ negocio_id: el.dataset.n, nombre: nombre.trim() });
+    if (error) return toast('No se pudo crear: ' + error.message);
+    await Nube.cargarMembresias(); pantallaLocales();
+  },
+  async invitar() {
+    const email = $('#inv-email').value.trim().toLowerCase(); if (!/^\S+@\S+\.\S+$/.test(email)) return toast('Escribe un correo válido.');
+    const { error } = await Nube.sb.from('invitaciones').upsert({ negocio_id: Nube.local.negocio_id, email, rol: $('#inv-rol').value, nombre: $('#inv-nombre').value.trim() || null }, { onConflict: 'negocio_id,email' });
+    if (error) return toast('No se pudo invitar: ' + error.message);
+    toast('Invitación creada para ' + email); renderEquipo();
+  },
+  async miembroRol(el) { const { error } = await Nube.sb.from('miembros').update({ rol: el.value }).eq('negocio_id', Nube.local.negocio_id).eq('user_id', el.dataset.u); toast(error ? 'Error: ' + error.message : 'Rol actualizado'); renderEquipo(); },
+  async miembroQuitar(el) { if (!confirm('¿Quitar a esta persona del negocio? Perderá el acceso.')) return; const { error } = await Nube.sb.from('miembros').delete().eq('negocio_id', Nube.local.negocio_id).eq('user_id', el.dataset.u); if (error) toast('Error: ' + error.message); renderEquipo(); },
+  async invitacionQuitar(el) { await Nube.sb.from('invitaciones').delete().eq('id', el.dataset.id); renderEquipo(); },
+  async marcaGuardar() {
+    const nombre = $('#mk-negocio').value.trim(), color = $('#mk-color').value, local = $('#mk-local').value.trim();
+    const a = await Nube.sb.from('negocios').update({ nombre, marca: { ...(Nube.negocio?.marca || {}), color } }).eq('id', Nube.local.negocio_id);
+    const b = local ? await Nube.sb.from('locales').update({ nombre: local }).eq('id', Nube.local.id) : {};
+    if (a.error || b.error) return toast('No se pudo guardar: ' + (a.error || b.error).message);
+    Nube.negocio = { ...Nube.negocio, nombre, marca: { ...(Nube.negocio?.marca || {}), color } };
+    Object.assign(SEDES[S.sede], { color, negocio: nombre, nombre: local || SEDES[S.sede].nombre });
+    $('#sede-nombre').textContent = SEDES[S.sede].nombre; aplicarTema(); toast('Marca guardada');
+  },
+});
+
 document.addEventListener('click', ev => { const el = ev.target.closest('[data-act]'); if (!el || el.disabled) return; const fn = UI[el.dataset.act]; if (fn) { ev.preventDefault(); fn(el, ev); } });
 document.addEventListener('change', ev => { const el = ev.target.closest('[data-chg]'); if (el) UI[el.dataset.chg]?.(el, ev); });
 document.addEventListener('input', ev => { const el = ev.target; if (el.dataset?.inp === 'cartQ') { CART.q = el.value; renderCartParts(); } });
 document.addEventListener('keydown', ev => { if (ev.key === 'Escape') { cerrarDrawer(); hideTip(); } });
-window.addEventListener('beforeunload', () => { if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; } S.reloj = { sim: Clock.now(), real: Date.now() }; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { } });
+window.addEventListener('beforeunload', ev => {
+  if (NUBE) { if (Nube.pendiente()) { Nube.enviar(); ev.preventDefault(); ev.returnValue = ''; } return; }
+  if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; } S.reloj = { sim: Clock.now(), real: Date.now() }; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { } });
 
 /* =====================================================================
    ARRANQUE
@@ -1706,7 +2132,8 @@ let lastDay = dkey(Clock.now());
 setInterval(() => { if (!S.sede) return; if (cerrarVisitasViejas()) changed(); const f = dkey(Clock.now()); if (f !== lastDay) { lastDay = f; RES_FECHA = f; refrescarUI(); } if (VISTA === 'sala') renderSala(); else if (VISTA === 'espera' || VISTA === 'reservas') RENDER[VISTA](false); }, 5000);
 $('#sim-speed').value = String(Clock.speed);
 tickReloj();
-window.SMR = { S: () => S, Clock, SIM, generarHistorial, analizar: () => analizar(D(), ...rangoFechas()) };
+if (NUBE) Nube.iniciar();
+window.SMR = { S: () => S, A, ACT: () => ACT, changed, Clock, SIM, Nube, generarHistorial, analizar: () => analizar(D(), ...rangoFechas()) };
 </script>
 </body>
 </html>

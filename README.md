@@ -2,7 +2,10 @@
 
 Sistema de reservas y operación de mesas para restaurantes, con el salón representado como **maqueta 3D** (Three.js) y registro de **cada hito de tiempo** para análisis.
 
-Es un único archivo `SMR.html`: se abre directo en el navegador o se publica con GitHub Pages. Los datos se guardan en el navegador (localStorage) y se pueden exportar.
+La aplicación es el archivo `SMR.html` (`index.html` solo redirige a él). Funciona de dos maneras:
+
+- **Modo local** (sin `config.js` configurado): los datos se guardan en el navegador (localStorage) y se pueden exportar.
+- **Modo nube** (con Supabase): cuentas de usuario, negocios con varios locales, roles y sincronización en tiempo real entre todos los equipos.
 
 ## Qué mide
 
@@ -36,4 +39,23 @@ Exportación CSV (separador `;`, listo para Excel) de visitas, ítems, reservas 
 
 ## Uso
 
-Abre `index.html` en un navegador moderno (necesita internet para cargar Three.js desde jsDelivr). Si existían datos de la versión 2D anterior (`SMR_MASTER_V3`), se importan la carta y la posición de las mesas.
+Abre `SMR.html` (o `index.html`) en un navegador moderno (necesita internet para cargar Three.js desde jsDelivr). Si existían datos de la versión 2D anterior (`SMR_MASTER_V3`), se importan la carta y la posición de las mesas.
+
+## Modo nube (Supabase)
+
+1. En Supabase, abre **SQL Editor → New query**, pega el contenido de `supabase/schema.sql` y presiona **Run**. Se puede ejecutar de nuevo sin perder datos.
+2. En **Authentication → URL Configuration**, pon como *Site URL* la dirección donde publicas la app (por ejemplo la de GitHub Pages).
+3. En **Project Settings → API** copia la *Project URL* y la clave pública (*anon* o *publishable*) en `config.js`. Nunca uses la clave `service_role` / `secret`: esa da acceso total y no debe estar en el navegador.
+4. Abre la app, crea tu cuenta y tu negocio. El primer local se crea con un plano y una carta de ejemplo.
+
+### Roles
+
+| Rol | Ve |
+|---|---|
+| Dueño / Administrador | todo, incluido editar plano, carta, equipo y marca |
+| Cajero | sala, reservas, lista de espera, cocina y analítica |
+| Anfitrión | sala, reservas y lista de espera |
+| Mesero | sala, lista de espera y cocina |
+| Cocina | cocina |
+
+El equipo se invita desde **Configuración → Equipo y accesos** con su correo: al crear su cuenta con ese correo entra directo al negocio con el rol asignado. La seguridad se aplica en la base de datos (Row Level Security): cada persona solo puede leer y escribir los locales de sus negocios, y solo dueño y administradores cambian la configuración.
