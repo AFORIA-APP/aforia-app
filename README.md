@@ -1,6 +1,6 @@
-# SMR Enterprise · Maqueta 3D
+# Ambienta · Gestión 3D para locales
 
-Sistema de reservas y operación de mesas para restaurantes, con el salón representado como **maqueta 3D** (Three.js) y registro de **cada hito de tiempo** para análisis.
+Plataforma de reservas, operación y POS para restaurantes, bares, cafés, discotecas y eventos, con el salón representado como **maqueta 3D** (Three.js) y registro de **cada hito de tiempo** para análisis.
 
 La aplicación es el archivo `SMR.html` (`index.html` solo redirige a él). Funciona de dos maneras:
 

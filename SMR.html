@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>SMR Enterprise · Maqueta 3D</title>
+<title>Ambienta · Gestión 3D para locales</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <script type="importmap">
@@ -30,8 +30,9 @@ input,select,textarea{font:inherit;color:inherit}
 
 /* ---------- selector de sede ---------- */
 #splash{position:fixed;inset:0;z-index:200;background:radial-gradient(circle at 30% 20%,#1e293b,#020617 70%);display:flex;align-items:center;justify-content:center;text-align:center;padding:24px}
-#splash h1{color:#fff;font-size:clamp(40px,7vw,76px);font-weight:800;font-style:italic;letter-spacing:-.04em;margin:0 0 8px}
-#splash h1 span{color:#3b82f6}
+#splash h1{color:#fff;font-size:clamp(44px,8vw,84px);font-weight:800;letter-spacing:-.05em;margin:0 0 8px;line-height:1}
+#splash h1 span{background:linear-gradient(90deg,#38bdf8,#a78bfa 55%,#f472b6);-webkit-background-clip:text;background-clip:text;color:transparent}
+#splash h1 i{display:inline-block;width:.2em;height:.2em;border-radius:50%;background:#f472b6;margin-left:.04em;box-shadow:0 0 24px #f472b6}
 #splash p{color:#94a3b8;margin:0 0 44px;font-size:15px}
 .sedes{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:28px;max-width:760px;margin:0 auto}
 .sede-btn{padding:44px 30px;background:#0f172a;border:1px solid #ffffff12;border-radius:40px;color:#fff;transition:.25s}
@@ -269,8 +270,8 @@ svg.chart .hit:hover{fill:#0f172a08}
 
 <div id="splash">
   <div id="splash-in">
-    <h1>SMR <span>ENTERPRISE</span></h1>
-    <p>Maqueta 3D · Reservas · Operación · Analítica</p>
+    <h1>ambi<span>enta</span><i></i></h1>
+    <p>Tu local en 3D · Reservas · Operación · Analítica</p>
     <div class="sedes">
       <button class="sede-btn" data-act="sede" data-s="vistamare"><div>🌊</div><h2>Vista Mare</h2><small>Comedor + Terraza</small></button>
       <button class="sede-btn bv" data-act="sede" data-s="bellavista"><div>🍸</div><h2>Bellavista</h2><small>Sky Bar</small></button>
@@ -390,7 +391,7 @@ const Clock = {
    MODELO DE DATOS
    ===================================================================== */
 const KEY = 'SMR_3D_V1';
-const SEDES = { vistamare: { nombre: 'Vista Mare', tema: 't-vistamare' }, bellavista: { nombre: 'Bellavista', tema: 't-bellavista' } };
+const SEDES = { vistamare: { nombre: 'Vista Mare', tema: 't-vistamare' }, bellavista: { nombre: 'Bellavista', tema: 't-bellavista', noche: true } };
 const CATS = ['Bebidas', 'Entradas', 'Fondos', 'Postres'];
 const CANALES = ['Web', 'Teléfono', 'WhatsApp', 'App', 'Presencial'];
 const METODOS = ['Débito', 'Crédito', 'Efectivo', 'Transferencia'];
@@ -832,12 +833,13 @@ function init3D() {
   G.camera = new THREE.PerspectiveCamera(40, 1, 0.1, 400);
   G.controls = new OrbitControls(G.camera, r.domElement);
   Object.assign(G.controls, { enableDamping: true, dampingFactor: 0.08, maxPolarAngle: Math.PI * 0.47, minDistance: 5, maxDistance: 80, autoRotateSpeed: 0.6 });
-  G.scene.add(new THREE.HemisphereLight('#ffffff', '#b4c0cc', 1.35));
+  G.hemi = new THREE.HemisphereLight('#ffffff', '#b4c0cc', 1.35); G.scene.add(G.hemi);
+  G.calida = new THREE.PointLight('#ffb35c', 0, 40, 1.4); G.calida.position.set(0, 5, 0); G.scene.add(G.calida);
   const sun = new THREE.DirectionalLight('#fff6e8', 2.3); sun.position.set(10, 22, 12); sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -20, right: 20, top: 20, bottom: -20, near: 1, far: 70 });
-  sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.02; G.scene.add(sun);
+  sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.02; G.scene.add(sun); G.sun = sun;
   const mesaBase = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ color: '#cfd8e2', roughness: 1 }));
-  mesaBase.rotation.x = -Math.PI / 2; mesaBase.position.y = -0.62; mesaBase.receiveShadow = true; G.scene.add(mesaBase);
+  mesaBase.rotation.x = -Math.PI / 2; mesaBase.position.y = -0.62; mesaBase.receiveShadow = true; G.scene.add(mesaBase); G.base = mesaBase;
   G.root = new THREE.Group(); G.scene.add(G.root);
   G.ray = new THREE.Raycaster(); G.plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   MAT.silla = new THREE.MeshStandardMaterial({ color: '#334155', roughness: .7 });
@@ -1574,7 +1576,8 @@ function renderConfig() {
     ${NUBE ? `<div class="card"><h3>Negocio y marca</h3><p class="sub">El nombre y el color se aplican en toda la aplicación para tu equipo.</p>
       <div class="form"><label class="f full">Nombre del negocio<input id="mk-negocio" value="${esc(Nube.negocio?.nombre || '')}"></label>
       <label class="f">Nombre de este local<input id="mk-local" value="${esc(SEDES[S.sede]?.nombre || '')}"></label>
-      <label class="f">Color de marca<input id="mk-color" type="color" value="${esc(SEDES[S.sede]?.color || '#1d4ed8')}" style="height:42px;padding:4px"></label></div>
+      <label class="f">Color de marca<input id="mk-color" type="color" value="${esc(SEDES[S.sede]?.color || '#1d4ed8')}" style="height:42px;padding:4px"></label>
+      <label class="f full">Ambiente de la maqueta 3D<select id="mk-estilo"><option value="dia">☀️ Día: restaurante, café, terraza</option><option value="noche" ${SEDES[S.sede]?.noche ? 'selected' : ''}>🌙 Noche: bar, sky bar, discoteca</option></select></label></div>
       <button class="btn pri" style="margin-top:10px" data-act="marcaGuardar">Guardar marca</button></div>
     <div class="card"><h3>Equipo y accesos</h3><p class="sub">Invita por correo y asigna un rol: cada rol ve solo lo que necesita.</p><div id="cfg-equipo" class="muted">Cargando…</div></div>` : ''}
     <div class="card span2"><h3>Datos</h3><p class="sub">${NUBE ? 'Los datos se guardan en la nube y se sincronizan en tiempo real con todos los equipos del local.' : `Todo se guarda en este navegador (localStorage · ${(bytes / 1024 / 1024).toFixed(2).replace('.', ',')} MB usados). Exporta un respaldo para moverlo a otro equipo.`}</p>
@@ -1750,10 +1753,57 @@ function canon(o) {
   return '{' + Object.keys(o).filter(k => o[k] !== undefined).sort().map(k => JSON.stringify(k) + ':' + canon(o[k])).join(',') + '}';
 }
 function cargarScript(src) { return new Promise((ok, mal) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => mal(new Error('No se pudo cargar ' + src)); document.head.appendChild(s); }); }
-function plantillaLocal() {
+/* Plantillas para partir un local nuevo */
+const PLANTILLAS = {
+  restaurante: { ic: '🍽️', t: 'Restaurante', d: 'Comedor con barra y terraza, carta de ejemplo' },
+  mirador: { ic: '🌃', t: 'Bar mirador / sky bar', d: 'Salón con barra, terraza con vista, ambiente de noche y carta Piso 21' },
+  vacio: { ic: '⬜', t: 'En blanco', d: 'Un salón vacío para armarlo desde cero' },
+};
+function plantillaLocal(tipo = 'restaurante') {
+  if (tipo === 'mirador') return plantillaMirador();
   const t = seed().sedes.vistamare;
   t.staff = ['Mesero 1', 'Mesero 2'].map(nombre => ({ id: uid(), nombre }));
   return t;
+}
+function plantillaMirador() {
+  const t = sedeBase();
+  t.config.servicios = [{ ini: '13:00', fin: '16:30' }, { ini: '18:00', fin: '23:59' }];
+  t.config.estilo = 'noche';
+  const zs = { id: uid(), nombre: 'Salón Piso 21', ancho: 20, fondo: 12, piso: 'piedra', tipo: 'interior', barra: true, plantas: true };
+  const zt = { id: uid(), nombre: 'Terraza Mirador', ancho: 18, fondo: 8, piso: 'deck', tipo: 'terraza', barra: false, plantas: true };
+  t.zonas = [zs, zt]; let n = 1;
+  [-7.5, -3.75, 0, 3.75, 7.5].forEach(x => t.mesas.push(mesaN(zs.id, n++, 'circular', 2, x, -2.4)));
+  [-6, -2, 2, 6].forEach(x => t.mesas.push(mesaN(zs.id, n++, 'cuadrada', 4, x, 1.1)));
+  [-5, 5].forEach(x => t.mesas.push(mesaN(zs.id, n++, 'rectangular', 6, x, 4.2)));
+  [-6.5, -2.2, 2.2, 6.5].forEach(x => t.mesas.push(mesaN(zt.id, n++, 'circular', 2, x, -2)));
+  [-4.5, 0, 4.5].forEach(x => t.mesas.push(mesaN(zt.id, n++, 'cuadrada', 4, x, 1.6)));
+  t.carta = [
+    // Clásicas del 21 (2 personas)
+    ['Mix 21', 'Entradas', 27900, 14], ['Chorrillana', 'Entradas', 17900, 14], ['Canasta empanadas de queso (4)', 'Entradas', 14000, 10],
+    ['Canasta empanadas de atún (4)', 'Entradas', 16000, 10], ['Papas cheddar', 'Entradas', 13900, 9],
+    // Tablas para compartir (2 personas)
+    ['Tabla Bellavista', 'Fondos', 37900, 20], ['Tabla Morrina', 'Fondos', 28900, 16], ['Crudo 21', 'Fondos', 19900, 10],
+    ['Pulpo parrillero', 'Fondos', 28900, 18], ['Meat Lovers', 'Fondos', 37900, 20],
+    // Platos calientes
+    ['Risotto de ají amarillo y lomo saltado', 'Fondos', 20900, 20], ['Risotto de camarones', 'Fondos', 18900, 20], ['Risotto de champiñón (vegetariano)', 'Fondos', 17900, 18],
+    ['Risotto al pesto y filete a la bordelesa', 'Fondos', 20900, 22], ['Rice thai de ave', 'Fondos', 17900, 14], ['Rice thai de res', 'Fondos', 18900, 14],
+    ['Rice thai de camarón', 'Fondos', 18900, 14], ['Pad thai de camarón', 'Fondos', 18900, 14], ['Pad thai de verduras', 'Fondos', 15900, 12], ['Lomo saltado', 'Fondos', 19900, 15],
+    // Bebidas y postres de ejemplo: reemplazar por la carta real del bar
+    ['Pisco sour', 'Bebidas', 5900, 3], ['Mojito', 'Bebidas', 6500, 4], ['Gin tonic', 'Bebidas', 7500, 3], ['Aperol spritz', 'Bebidas', 7900, 3],
+    ['Schop', 'Bebidas', 4500, 1], ['Copa de vino', 'Bebidas', 5500, 1], ['Bebida / agua', 'Bebidas', 2500, 1],
+    ['Brownie con helado', 'Postres', 6500, 5], ['Cheesecake', 'Postres', 5900, 3],
+  ].map(a => prod(...a));
+  t.staff = ['Mesero 1', 'Mesero 2', 'Bartender'].map(nombre => ({ id: uid(), nombre }));
+  return t;
+}
+function elegirPlantilla(nombre) {
+  return new Promise(ok => {
+    $('#splash').hidden = false;
+    $('#splash-in').innerHTML = `${LOGO_SPLASH}<p>“${esc(nombre)}” está vacío. ¿Cómo quieres empezar?</p>
+      <div class="sedes" style="max-width:900px">${Object.entries(PLANTILLAS).map(([k, p]) => `<button class="sede-btn" data-tpl="${k}"><div>${p.ic}</div><h2 style="font-size:22px">${p.t}</h2><small>${p.d}</small></button>`).join('')}</div>
+      <p style="margin-top:24px;font-size:12px">Después puedes cambiar todo en “Editar plano” y Configuración.</p>`;
+    $$('#splash-in [data-tpl]').forEach(b => b.onclick = () => ok(b.dataset.tpl));
+  });
 }
 
 const Nube = {
@@ -1761,11 +1811,11 @@ const Nube = {
   snap: new Map(), cfgSnap: '', canal: null, timer: null, enviando: false, otraVez: false, pendPed: new Map(),
 
   async iniciar() {
-    $('#splash-in').innerHTML = `<h1>SMR <span>ENTERPRISE</span></h1><p>Conectando…</p>`;
+    $('#splash-in').innerHTML = `<h1>ambi<span>enta</span><i></i></h1><p>Conectando…</p>`;
     try {
       if (!window.supabase?.createClient) await cargarScript('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/dist/umd/supabase.js');
       this.sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey);
-    } catch (e) { $('#splash-in').innerHTML = `<h1>SMR <span>ENTERPRISE</span></h1><p>No se pudo conectar: ${esc(e.message)}. Revisa tu internet y recarga.</p>`; return; }
+    } catch (e) { $('#splash-in').innerHTML = `<h1>ambi<span>enta</span><i></i></h1><p>No se pudo conectar: ${esc(e.message)}. Revisa tu internet y recarga.</p>`; return; }
     this.sb.auth.onAuthStateChange((ev) => {
       if (ev === 'PASSWORD_RECOVERY') pantallaLogin('nueva');
       if (ev === 'SIGNED_OUT') location.reload();
@@ -1821,17 +1871,21 @@ const Nube = {
     d.espera.sort((a, b) => a.llegada - b.llegada);
     this.cfgSnap = canon(d.config);
     if (!d.zonas.length && !d.mesas.length && esAdmin()) {
-      const tpl = plantillaLocal();
-      d.zonas = tpl.zonas; d.mesas = tpl.mesas;
-      if (!d.carta.length) d.carta = tpl.carta;
-      if (!d.staff.length) d.staff = tpl.staff;
-      toast('Local nuevo: se cargó un plano y una carta de ejemplo. Edítalos en “Editar plano” y Configuración.');
+      const tipo = await elegirPlantilla(loc.nombre);
+      if (tipo !== 'vacio') {
+        const tpl = plantillaLocal(tipo);
+        d.zonas = tpl.zonas; d.mesas = tpl.mesas;
+        if (!d.carta.length) d.carta = tpl.carta;
+        if (!d.staff.length) d.staff = tpl.staff;
+        d.config = { ...d.config, servicios: tpl.config.servicios, ...(tpl.config.estilo ? { estilo: tpl.config.estilo } : {}) };
+        toast('Plantilla cargada. Edítala en “Editar plano” y Configuración.');
+      }
     }
     if (!d.zonas.length) d.zonas = [{ id: 'sin-zona', nombre: 'Salón', ancho: 18, fondo: 12, piso: 'madera', tipo: 'interior', barra: false, plantas: true }];
     const za = localStorage.getItem('SMR_ZONA_' + id);
     d.zonaActual = d.zonas.some(z => z.id === za) ? za : d.zonas[0].id;
     S.sedes = { [id]: d };
-    SEDES[id] = { nombre: loc.nombre, color: this.negocio?.marca?.color || '#1d4ed8', negocio: this.negocio?.nombre || '' };
+    SEDES[id] = { nombre: loc.nombre, color: this.negocio?.marca?.color || '#1d4ed8', negocio: this.negocio?.nombre || '', noche: (d.config.estilo || this.negocio?.marca?.estilo) === 'noche' };
     this.suscribir(id);
     return d;
   },
@@ -1918,7 +1972,7 @@ const Nube = {
     const d = D();
     if (t === 'locales') {
       const n = p.new || {};
-      if (n.config) { const c = canon(n.config); if (c !== this.cfgSnap) { this.cfgSnap = c; d.config = { ...d.config, ...n.config }; } }
+      if (n.config) { const c = canon(n.config); if (c !== this.cfgSnap) { this.cfgSnap = c; d.config = { ...d.config, ...n.config }; SEDES[S.sede].noche = d.config.estilo === 'noche'; aplicarTema(); } }
       if (n.nombre) { SEDES[S.sede].nombre = n.nombre; $('#sede-nombre').textContent = n.nombre; }
       return this.aplicado(false);
     }
@@ -1967,11 +2021,11 @@ const Nube = {
 };
 
 /* ---------------- pantallas de acceso ---------------- */
-const LOGO_SPLASH = `<h1>SMR <span>ENTERPRISE</span></h1>`;
+const LOGO_SPLASH = `<h1>ambi<span>enta</span><i></i></h1>`;
 function pantallaLogin(modo) {
   const t = { entrar: ['Iniciar sesión', 'Entrar', 'login'], registro: ['Crear cuenta', 'Crear cuenta', 'registro'], olvido: ['Recuperar contraseña', 'Enviar enlace', 'olvido'], nueva: ['Nueva contraseña', 'Guardar contraseña', 'nuevaClave'] }[modo];
   $('#splash').hidden = false;
-  $('#splash-in').innerHTML = `${LOGO_SPLASH}<p>Maqueta 3D · Reservas · Operación · Analítica</p>
+  $('#splash-in').innerHTML = `${LOGO_SPLASH}<p>Tu local en 3D · Reservas · Operación · Analítica</p>
     <form class="auth" data-form="${t[2]}" onsubmit="return false">
       <h2>${t[0]}</h2>
       ${modo !== 'nueva' ? `<label>Correo<input type="email" name="email" autocomplete="email" required></label>` : ''}
@@ -2009,15 +2063,31 @@ function pantallaLocales() {
     <div class="splash-foot"><button class="btn" data-act="otroNegocio">Crear otro negocio</button><button class="btn" data-act="salir">Cerrar sesión</button></div>`;
 }
 
+/* Ambiente de la maqueta: día (claro) o noche (bar, luz cálida) */
+function ambiente3D(noche) {
+  if (!G.scene) return;
+  const c = new THREE.Color(noche ? '#0a0f1f' : '#dfe6ee');
+  G.scene.background = c; G.scene.fog.color = c;
+  G.hemi.color.set(noche ? '#7c8cff' : '#ffffff'); G.hemi.groundColor.set(noche ? '#1b1530' : '#b4c0cc'); G.hemi.intensity = noche ? 0.55 : 1.35;
+  G.sun.color.set(noche ? '#ffd6a0' : '#fff6e8'); G.sun.intensity = noche ? 0.75 : 2.3;
+  G.calida.intensity = noche ? 260 : 0;
+  G.base.material.color.set(noche ? '#121829' : '#cfd8e2');
+  MAT.muro.color.set(noche ? '#2b3046' : '#f8fafc'); MAT.zocalo.color.set(noche ? '#1f2335' : '#f5f1e8');
+  MAT.vidrio.color.set(noche ? '#60a5fa' : '#bae6fd'); MAT.vidrio.opacity = noche ? .35 : .25;
+  if (MAT.vidrio.emissive) { MAT.vidrio.emissive.set(noche ? '#1e3a8a' : '#000000'); }
+  G.renderer.toneMappingExposure = noche ? 1.25 : 1.05;
+  document.body.classList.toggle('noche', !!noche);
+}
 function aplicarTema() {
   const info = SEDES[S.sede] || {};
   if (NUBE) {
     document.body.className = '';
     document.body.style.setProperty('--brand', info.color || '#1d4ed8');
-    const n = (info.negocio || info.nombre || 'SMR').trim();
-    $('#logo').textContent = n.split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase() || 'SMR';
+    const n = (info.negocio || info.nombre || 'Ambienta').trim();
+    $('#logo').textContent = n.split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase() || 'A';
     $('#btn-cambiar').textContent = '🔄 Cambiar local';
   } else document.body.className = info.tema || '';
+  ambiente3D(!!info.noche);
 }
 function aplicarRol() {
   const vis = vistasRol();
@@ -2104,7 +2174,8 @@ Object.assign(UI, {
   async miembroQuitar(el) { if (!confirm('¿Quitar a esta persona del negocio? Perderá el acceso.')) return; const { error } = await Nube.sb.from('miembros').delete().eq('negocio_id', Nube.local.negocio_id).eq('user_id', el.dataset.u); if (error) toast('Error: ' + error.message); renderEquipo(); },
   async invitacionQuitar(el) { await Nube.sb.from('invitaciones').delete().eq('id', el.dataset.id); renderEquipo(); },
   async marcaGuardar() {
-    const nombre = $('#mk-negocio').value.trim(), color = $('#mk-color').value, local = $('#mk-local').value.trim();
+    const nombre = $('#mk-negocio').value.trim(), color = $('#mk-color').value, local = $('#mk-local').value.trim(), noche = $('#mk-estilo').value === 'noche';
+    D().config.estilo = noche ? 'noche' : 'dia'; SEDES[S.sede].noche = noche; changed();
     const a = await Nube.sb.from('negocios').update({ nombre, marca: { ...(Nube.negocio?.marca || {}), color } }).eq('id', Nube.local.negocio_id);
     const b = local ? await Nube.sb.from('locales').update({ nombre: local }).eq('id', Nube.local.id) : {};
     if (a.error || b.error) return toast('No se pudo guardar: ' + (a.error || b.error).message);
