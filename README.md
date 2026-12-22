@@ -1,4 +1,4 @@
-# Ambienta · Gestión 3D para locales
+# Aforia · Gestión 3D para locales
 
 Plataforma de reservas, operación y POS para restaurantes, bares, cafés, discotecas y eventos, con el salón representado como **maqueta 3D** (Three.js) y registro de **cada hito de tiempo** para análisis.
 

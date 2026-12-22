@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Ambienta · Gestión 3D para locales</title>
+<title>Aforia · Gestión 3D para locales</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <script type="importmap">
@@ -270,7 +270,7 @@ svg.chart .hit:hover{fill:#0f172a08}
 
 <div id="splash">
   <div id="splash-in">
-    <h1>ambi<span>enta</span><i></i></h1>
+    <h1>afor<span>ia</span><i></i></h1>
     <p>Tu local en 3D · Reservas · Operación · Analítica</p>
     <div class="sedes">
       <button class="sede-btn" data-act="sede" data-s="vistamare"><div>🌊</div><h2>Vista Mare</h2><small>Comedor + Terraza</small></button>
@@ -1811,11 +1811,11 @@ const Nube = {
   snap: new Map(), cfgSnap: '', canal: null, timer: null, enviando: false, otraVez: false, pendPed: new Map(),
 
   async iniciar() {
-    $('#splash-in').innerHTML = `<h1>ambi<span>enta</span><i></i></h1><p>Conectando…</p>`;
+    $('#splash-in').innerHTML = `<h1>afor<span>ia</span><i></i></h1><p>Conectando…</p>`;
     try {
       if (!window.supabase?.createClient) await cargarScript('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/dist/umd/supabase.js');
       this.sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey);
-    } catch (e) { $('#splash-in').innerHTML = `<h1>ambi<span>enta</span><i></i></h1><p>No se pudo conectar: ${esc(e.message)}. Revisa tu internet y recarga.</p>`; return; }
+    } catch (e) { $('#splash-in').innerHTML = `<h1>afor<span>ia</span><i></i></h1><p>No se pudo conectar: ${esc(e.message)}. Revisa tu internet y recarga.</p>`; return; }
     this.sb.auth.onAuthStateChange((ev) => {
       if (ev === 'PASSWORD_RECOVERY') pantallaLogin('nueva');
       if (ev === 'SIGNED_OUT') location.reload();
@@ -2021,7 +2021,7 @@ const Nube = {
 };
 
 /* ---------------- pantallas de acceso ---------------- */
-const LOGO_SPLASH = `<h1>ambi<span>enta</span><i></i></h1>`;
+const LOGO_SPLASH = `<h1>afor<span>ia</span><i></i></h1>`;
 function pantallaLogin(modo) {
   const t = { entrar: ['Iniciar sesión', 'Entrar', 'login'], registro: ['Crear cuenta', 'Crear cuenta', 'registro'], olvido: ['Recuperar contraseña', 'Enviar enlace', 'olvido'], nueva: ['Nueva contraseña', 'Guardar contraseña', 'nuevaClave'] }[modo];
   $('#splash').hidden = false;
@@ -2083,7 +2083,7 @@ function aplicarTema() {
   if (NUBE) {
     document.body.className = '';
     document.body.style.setProperty('--brand', info.color || '#1d4ed8');
-    const n = (info.negocio || info.nombre || 'Ambienta').trim();
+    const n = (info.negocio || info.nombre || 'Aforia').trim();
     $('#logo').textContent = n.split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase() || 'A';
     $('#btn-cambiar').textContent = '🔄 Cambiar local';
   } else document.body.className = info.tema || '';
