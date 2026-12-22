@@ -74,6 +74,10 @@ input,select,textarea{font:inherit;color:inherit}
 .nv.on{background:var(--brand);color:#fff}
 .nv .ic{width:20px;text-align:center}
 .nv .bd{margin-left:auto;background:#ffffff26;border-radius:99px;padding:1px 8px;font-size:11px}
+.nota{font-size:12px;font-style:italic;color:#b45309;margin-top:2px}
+.cl-nota{width:100%;font-size:12px!important;padding:5px 8px!important;margin:-2px 0 8px}
+.est{font-size:10px;font-weight:700;border-radius:99px;padding:1px 6px;margin-left:4px;background:#ffedd5;color:#9a3412}
+.est-barra{background:#ede9fe;color:#5b21b6}
 .nv .bd:empty{display:none}
 .nav-foot{padding:18px 20px;border-top:1px solid #ffffff12;background:#00000030}
 .nav-foot small{color:#ffffff80;font-size:11px;text-transform:uppercase;letter-spacing:.08em;display:block}
@@ -289,6 +293,7 @@ svg.chart .hit:hover{fill:#0f172a08}
       <button class="nv" data-act="view" data-v="reservas"><span class="ic">📅</span><span>Reservas</span><span class="bd" id="bd-reservas"></span></button>
       <button class="nv" data-act="view" data-v="espera"><span class="ic">⏳</span><span>Lista de espera</span><span class="bd" id="bd-espera"></span></button>
       <button class="nv" data-act="view" data-v="cocina"><span class="ic">🍳</span><span>Cocina</span><span class="bd" id="bd-cocina"></span></button>
+      <button class="nv" data-act="view" data-v="barra"><span class="ic">🍸</span><span>Barra</span><span class="bd" id="bd-barra"></span></button>
       <button class="nv" data-act="view" data-v="analitica"><span class="ic">📊</span><span>Analítica</span></button>
       <button class="nv" data-act="view" data-v="config"><span class="ic">⚙️</span><span>Configuración</span></button>
     </nav>
@@ -328,6 +333,7 @@ svg.chart .hit:hover{fill:#0f172a08}
       <section class="view" id="v-reservas"></section>
       <section class="view" id="v-espera"></section>
       <section class="view" id="v-cocina"></section>
+      <section class="view" id="v-barra"></section>
       <section class="view" id="v-analitica"></section>
       <section class="view" id="v-config"></section>
     </div>
@@ -412,6 +418,15 @@ const ESTADOS = {
 };
 
 const prod = (nom, cat, pre, prep) => ({ id: uid(), nom, cat, pre, prep, activo: true });
+/* estación que prepara cada producto: bebidas a la barra, el resto a cocina */
+const ESTACIONES = { cocina: 'Cocina', barra: 'Barra' };
+const estProd = p => p.est || (p.cat === 'Bebidas' ? 'barra' : 'cocina');
+const estPed = p => p.est || (p.items.every(i => (i.est || (i.cat === 'Bebidas' ? 'barra' : 'cocina')) === 'barra') ? 'barra' : 'cocina');
+/* nombre visible de una mesa o de un puesto de barra */
+const esBarra = m => m?.forma === 'barra';
+const cod = m => (esBarra(m) ? 'B' : 'M') + m.nro;
+const ordMesa = (a, b) => (esBarra(a) - esBarra(b)) || a.nro - b.nro;
+const nomMesa = m => (esBarra(m) ? 'Barra ' : 'Mesa ') + m.nro;
 const mesaN = (zonaId, nro, forma, cap, x, z, rot = 0) => ({ id: uid(), zonaId, nro, forma, cap, x, z, rot });
 
 function sedeBase() {
@@ -500,6 +515,7 @@ else {
   try { S = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { S = null; }
   if (!S || !S.sedes) { S = seed(); migrarV3(S); }
   else if (!S.sedes.piso21) { S.sedes.piso21 = sedePiso21(); S.nuevoP21 = true; }
+  else if (!S.sedes.piso21.mesas.some(esBarra) && S.sedes.piso21.zonas[0]) { const z = S.sedes.piso21.zonas[0]; [-3.2, -1.9, -0.65, 0.65, 1.9, 3.2].forEach((x, i) => S.sedes.piso21.mesas.push(mesaN(z.id, i + 1, 'barra', 1, x, -z.fondo / 2 + 1.6))); }
 }
 if (S.reloj) { const off = Math.max(0, S.reloj.sim - S.reloj.real); Clock.set(Date.now() + off); }
 
@@ -617,7 +633,7 @@ function estimarEspera(d, act, pax, now) {
 }
 function sugerirMesa(d, fecha, hora, pax, excluirResId) {
   const t = tsDe(fecha, hora);
-  const cands = d.mesas.filter(m => m.cap >= pax).sort((a, b) => a.cap - b.cap || a.nro - b.nro);
+  const cands = d.mesas.filter(m => m.cap >= pax && !esBarra(m)).sort((a, b) => a.cap - b.cap || a.nro - b.nro);
   const res = resPorFecha(d, fecha).filter(r => r.id !== excluirResId && (pendRes(r) || r.estado === 'sentada'));
   return cands.find(m => !res.some(r => (r.mesaId === m.id) && Math.abs(resTs(r) - t) < 2 * HORA)) || null;
 }
@@ -712,9 +728,12 @@ class Motor {
   pedir(v, ronda, now) {
     const items = this.items(v, ronda); let carga = 0;
     for (const x of this.act.values()) for (const p of x.pedidos) if (!p.listo) carga++;
-    const prep = Math.max(...items.map(i => i.prep || 8));
-    const p = A.pedido(v, items, now);
-    p._eta = now + Math.max(1, prep * rnd(.8, 1.4) * (1 + 0.035 * carga)) * MIN; p._ent = rint(1, 4) * MIN;
+    for (const est of Object.keys(ESTACIONES)) {
+      const its = items.filter(i => (i.cat === 'Bebidas' ? 'barra' : 'cocina') === est); if (!its.length) continue;
+      const prep = Math.max(...its.map(i => i.prep || 8));
+      const p = A.pedido(v, its, now); p.est = est;
+      p._eta = now + Math.max(1, prep * rnd(.8, 1.4) * (1 + 0.035 * carga)) * MIN; p._ent = rint(1, 4) * MIN;
+    }
   }
   avanzar(v, now) {
     const s = v._s; if (!s) return;
@@ -910,7 +929,7 @@ function construirZona(reencuadrar) {
     if (z.tipo !== 'terraza') { G.root.add(box(L, 0.05, 0.3, MAT.madera, 0, 1.75, -P / 2 + 0.16)); G.root.add(box(L, 0.05, 0.3, MAT.madera, 0, 2.15, -P / 2 + 0.16)); }
     const cols = ['#15803d', '#b45309', '#1d4ed8', '#be123c', '#f8fafc'];
     for (let i = 0; i < Math.floor(L / 0.35); i++) { const b = cyl(0.05, 0.05, 0.28, new THREE.MeshStandardMaterial({ color: cols[i % 5], roughness: .2 }), 10); b.position.set(-L / 2 + 0.2 + i * 0.35, 1.92 + (i % 2) * 0.4, -P / 2 + 0.16); if (z.tipo !== 'terraza') G.root.add(b); }
-    for (let i = 0; i < Math.floor(L / 0.9); i++) { const s = cyl(0.18, 0.18, 0.06, MAT.silla); s.position.set(-L / 2 + 0.45 + i * 0.9, 0.75, zb + 0.7); G.root.add(s); const p = cyl(0.03, 0.03, 0.72, MAT.metal, 8); p.position.set(s.position.x, 0.36, s.position.z); G.root.add(p); }
+    if (!D().mesas.some(m => m.zonaId === z.id && m.forma === 'barra')) for (let i = 0; i < Math.floor(L / 0.9); i++) { const s = cyl(0.18, 0.18, 0.06, MAT.silla); s.position.set(-L / 2 + 0.45 + i * 0.9, 0.75, zb + 0.7); G.root.add(s); const p = cyl(0.03, 0.03, 0.72, MAT.metal, 8); p.position.set(s.position.x, 0.36, s.position.z); G.root.add(p); }
   }
   if (z.plantas) for (const [x, zz] of [[-W / 2 + 0.7, -P / 2 + 0.7], [W / 2 - 0.7, -P / 2 + 0.7], [W / 2 - 0.7, P / 2 - 0.7], [-W / 2 + 0.7, P / 2 - 0.7]]) {
     const m = cyl(0.3, 0.22, 0.5, MAT.maceta); m.position.set(x, 0.25, zz); G.root.add(m);
@@ -921,12 +940,14 @@ function construirZona(reencuadrar) {
   if (reencuadrar) encuadrar('persp');
 }
 function dimsMesa(m) {
+  if (m.forma === 'barra') return { w: 0.5, d: 0.5, r: 0.22 };
   if (m.forma === 'circular') { const r = 0.4 + m.cap * 0.07; return { r, w: r * 2, d: r * 2 }; }
   if (m.forma === 'rectangular') { const n = Math.ceil(m.cap / 2); return { w: Math.max(1.4, 0.64 * n + 0.3), d: 0.95 }; }
   const s = m.cap <= 2 ? 0.8 : 1.05; return { w: s, d: s };
 }
 function asientos(m, dm) {
   const out = []; const add = (ex, ez, nx, nz) => out.push({ ex, ez, nx, nz });
+  if (m.forma === 'barra') { add(0, 0, 0, 1); return out; }
   if (m.forma === 'circular') { for (let i = 0; i < m.cap; i++) { const a = i / m.cap * Math.PI * 2 + Math.PI / 2; add(Math.cos(a) * dm.r, Math.sin(a) * dm.r, Math.cos(a), Math.sin(a)); } }
   else if (m.forma === 'cuadrada' && m.cap <= 4) {
     const lados = [[0, dm.d / 2, 0, 1], [0, -dm.d / 2, 0, -1], [dm.w / 2, 0, 1, 0], [-dm.w / 2, 0, -1, 0]];
@@ -943,26 +964,27 @@ function construirMesa(m) {
   const dm = dimsMesa(m);
   const topMat = new THREE.MeshStandardMaterial({ color: '#16a34a', roughness: .45 });
   let top;
-  if (m.forma === 'circular') { top = cyl(dm.r, dm.r, 0.07, topMat, 40); }
+  if (m.forma === 'circular' || m.forma === 'barra') { top = cyl(dm.r, dm.r, 0.07, topMat, 40); }
   else { top = new THREE.Mesh(new THREE.BoxGeometry(dm.w, 0.07, dm.d), topMat); top.castShadow = top.receiveShadow = true; }
   top.position.y = 0.76; g.add(top);
   if (m.forma === 'rectangular') { for (const s of [-1, 1]) { const l = cyl(0.05, 0.05, 0.72, MAT.metal, 10); l.position.set(s * (dm.w / 2 - 0.25), 0.36, 0); g.add(l); } }
   else { const l = cyl(0.06, 0.06, 0.72, MAT.metal, 12); l.position.y = 0.36; g.add(l); const p = cyl(0.25, 0.28, 0.03, MAT.metal); p.position.y = 0.015; g.add(p); }
-  const reach = Math.max(dm.w, dm.d) / 2 + 0.85;
+  const reach = m.forma === 'barra' ? 0.42 : Math.max(dm.w, dm.d) / 2 + 0.85;
   const footMat = new THREE.MeshBasicMaterial({ color: '#16a34a', transparent: true, opacity: .18, depthWrite: false });
-  const foot = m.forma === 'circular' ? new THREE.Mesh(new THREE.CircleGeometry(reach, 48), footMat) : new THREE.Mesh(new THREE.PlaneGeometry(dm.w + 1.7, dm.d + 1.7), footMat);
+  const foot = m.forma === 'circular' || m.forma === 'barra' ? new THREE.Mesh(new THREE.CircleGeometry(reach, 48), footMat) : new THREE.Mesh(new THREE.PlaneGeometry(dm.w + 1.7, dm.d + 1.7), footMat);
   foot.rotation.x = -Math.PI / 2; foot.position.y = 0.006; g.add(foot);
   const personas = [], platos = [];
   asientos(m, dm).forEach((s, i) => {
-    const sx = s.ex + s.nx * 0.4, sz = s.ez + s.nz * 0.4, rot = Math.atan2(s.nx, s.nz);
-    const silla = new THREE.Group(); silla.position.set(sx, 0, sz); silla.rotation.y = rot;
+    const barra = m.forma === 'barra';
+    const sx = barra ? 0 : s.ex + s.nx * 0.4, sz = barra ? 0 : s.ez + s.nz * 0.4, rot = Math.atan2(s.nx, s.nz);
+    const silla = new THREE.Group(); silla.visible = !barra; silla.position.set(sx, 0, sz); silla.rotation.y = rot;
     silla.add(box(0.44, 0.06, 0.44, MAT.silla, 0, 0.46, 0)); silla.add(box(0.44, 0.5, 0.06, MAT.silla, 0, 0.74, 0.2));
     const pata = cyl(0.03, 0.03, 0.44, MAT.metal, 8); pata.position.y = 0.22; silla.add(pata); g.add(silla);
     const per = new THREE.Group(); per.position.set(sx - s.nx * 0.03, 0, sz - s.nz * 0.03);
     const cuerpo = new THREE.Mesh(new THREE.CapsuleGeometry(0.17, 0.32, 4, 10), MAT.personas[(i + m.nro) % MAT.personas.length]); cuerpo.position.y = 0.82; cuerpo.castShadow = true;
     const cab = new THREE.Mesh(new THREE.SphereGeometry(0.12, 16, 12), MAT.piel); cab.position.y = 1.24; cab.castShadow = true;
     per.add(cuerpo, cab); per.visible = false; g.add(per); personas.push(per);
-    const pl = cyl(0.13, 0.1, 0.025, MAT.plato, 20); pl.position.set(s.ex - s.nx * 0.2, 0.81, s.ez - s.nz * 0.2); pl.visible = false; g.add(pl); platos.push(pl);
+    const pl = cyl(0.13, 0.1, 0.025, MAT.plato, 20); if (barra) pl.position.set(0, 1.12, -0.6); else pl.position.set(s.ex - s.nx * 0.2, 0.81, s.ez - s.nz * 0.2); pl.visible = false; g.add(pl); platos.push(pl);
   });
   const el = document.createElement('div'); el.className = 'ml';
   const label = new CSS2DObject(el); label.position.set(0, 1.75, 0); g.add(label);
@@ -991,10 +1013,10 @@ function actualizar3D() {
     const platos = e.v && ['comiendo', 'cuenta', 'pagada', 'sucia', 'servir'].includes(e.k) ? e.v.pax : 0;
     o.platos.forEach((p, i) => p.visible = i < platos);
     const el = o.label.element; el.style.setProperty('--c', es.c); el.classList.toggle('sel', sel);
-    if (G.modo === 'edit') el.innerHTML = `<b>M${m.nro}</b><i>${m.cap}p · ${m.forma}</i>`;
-    else if (e.v) { const u = umbral(d, e); el.innerHTML = `<b>M${m.nro}</b><i>${es.l}</i><span data-since="${e.since}" ${u ? `data-warn="${u}" data-late="${u * 1.5}"` : ''}></span>`; }
-    else if (e.r) el.innerHTML = `<b>M${m.nro}</b><i>Reserva ${e.r.hora} · ${esc(e.r.nombre.split(' ')[0])} (${e.r.pax}p)</i>`;
-    else el.innerHTML = `<b>M${m.nro}</b><i>${m.cap}p</i>`;
+    if (G.modo === 'edit') el.innerHTML = `<b>${cod(m)}</b><i>${m.cap}p · ${m.forma}</i>`;
+    else if (e.v) { const u = umbral(d, e); el.innerHTML = `<b>${cod(m)}</b><i>${es.l}</i><span data-since="${e.since}" ${u ? `data-warn="${u}" data-late="${u * 1.5}"` : ''}></span>`; }
+    else if (e.r) el.innerHTML = `<b>${cod(m)}</b><i>Reserva ${e.r.hora} · ${esc(e.r.nombre.split(' ')[0])} (${e.r.pax}p)</i>`;
+    else el.innerHTML = `<b>${cod(m)}</b><i>${m.cap}p</i>`;
   }
   tickTimers();
 }
@@ -1047,7 +1069,7 @@ function onUp(ev) {
 }
 function tipMesa(id) {
   const d = D(), m = mesaById(d, id), now = Clock.now(), e = estadoMesa(d, ACT, m, now);
-  let s = `Mesa ${m.nro} · ${m.cap} personas\n${ESTADOS[e.k].l}`;
+  let s = `${nomMesa(m)} · ${m.cap} personas\n${ESTADOS[e.k].l}`;
   if (e.v) s += `\n${e.v.nombre || 'Sin nombre'} · ${e.v.pax} pax\nEn mesa: ${durC(now - e.v.t.sentado)} · En etapa: ${durC(now - e.since)}\nConsumo: ${money(totalVisita(e.v))}\nMesero: ${staffById(d, e.v.meseroId)?.nombre || '—'}`;
   if (e.r) s += `\n${e.r.nombre} · ${e.r.pax} pax · ${e.r.hora}`;
   return s + '\n(clic para abrir)';
@@ -1057,10 +1079,10 @@ function tipMesa(id) {
    UI GENERAL
    ===================================================================== */
 let VISTA = 'sala', SEL = null, EDIT_SEL = null, DR_SIG = '';
-let CART = { mesa: null, items: {}, cat: 'Bebidas', q: '' };
+let CART = { mesa: null, items: {}, notas: {}, cat: 'Bebidas', q: '' };
 let AN = { r: '30', desde: null, hasta: null };
 let RES_FECHA = null;
-const TITULOS = { sala: 'Sala 3D', reservas: 'Reservas', espera: 'Lista de espera', cocina: 'Cocina · Pedidos', analitica: 'Analítica', config: 'Configuración' };
+const TITULOS = { sala: 'Sala 3D', reservas: 'Reservas', espera: 'Lista de espera', cocina: 'Cocina · Pedidos', barra: 'Barra · Tragos y bebidas', analitica: 'Analítica', config: 'Configuración' };
 
 const TIP = $('#tip');
 function showTip(txt, ev) { TIP.textContent = txt; TIP.style.display = 'block'; posTip(ev); }
@@ -1107,7 +1129,8 @@ function refrescarSidebar() {
   for (let i = d.visitas.length - 1; i >= 0; i--) { const v = d.visitas[i]; if (v.t.sentado < now - 2 * DIA) break; if (v.t.pago && dkey(v.t.pago) === f) { venta += v.total; } if (v.estado !== 'anulada' && dkey(v.t.sentado) === f) pax += v.pax; }
   $('#venta-hoy').textContent = money(venta); $('#cub-hoy').textContent = pax + ' cubiertos hoy';
   $('#bd-espera').textContent = d.espera.filter(e => e.estado === 'esperando').length || '';
-  let coc = 0; for (const v of ACT.values()) coc += v.pedidos.filter(p => !p.entregado).length; $('#bd-cocina').textContent = coc || '';
+  const pend = { cocina: 0, barra: 0 }; for (const v of ACT.values()) for (const p of v.pedidos) if (!p.entregado) pend[estPed(p)]++;
+  $('#bd-cocina').textContent = pend.cocina || ''; $('#bd-barra').textContent = pend.barra || '';
   $('#bd-reservas').textContent = resPorFecha(d, f).filter(pendRes).length || '';
   $('#bd-sala').textContent = ACT.size ? ACT.size + '/' + d.mesas.length : '';
 }
@@ -1147,12 +1170,12 @@ function renderEdit() {
       <label class="chk"><input type="checkbox" ${z.plantas ? 'checked' : ''} data-chg="zonaProp" data-k="plantas"> Plantas</label>
     </div>
     <h4>Agregar mesa</h4>
-    <div class="row"><button class="btn sm" data-act="addMesa" data-f="cuadrada">▢ Cuadrada</button><button class="btn sm" data-act="addMesa" data-f="circular">◯ Redonda</button><button class="btn sm" data-act="addMesa" data-f="rectangular">▭ Larga</button></div>
+    <div class="row"><button class="btn sm" data-act="addMesa" data-f="cuadrada">▢ Cuadrada</button><button class="btn sm" data-act="addMesa" data-f="circular">◯ Redonda</button><button class="btn sm" data-act="addMesa" data-f="barra">🍸 Puesto de barra</button><button class="btn sm" data-act="addMesa" data-f="rectangular">▭ Larga</button></div>
     <h4>Mesa seleccionada</h4>
     ${m ? `<div class="form">
       <label class="f">Número<input type="number" min="1" value="${m.nro}" data-chg="mesaProp" data-k="nro"></label>
       <label class="f">Capacidad<input type="number" min="1" max="12" value="${m.cap}" data-chg="mesaProp" data-k="cap"></label>
-      <label class="f full">Forma<select data-chg="mesaProp" data-k="forma">${['cuadrada', 'circular', 'rectangular'].map(p => `<option ${m.forma === p ? 'selected' : ''}>${p}</option>`).join('')}</select></label>
+      <label class="f full">Forma<select data-chg="mesaProp" data-k="forma">${['cuadrada', 'circular', 'rectangular', 'barra'].map(p => `<option ${m.forma === p ? 'selected' : ''}>${p}</option>`).join('')}</select></label>
       <label class="f full">Zona<select data-chg="mesaProp" data-k="zonaId">${d.zonas.map(x => `<option value="${x.id}" ${x.id === m.zonaId ? 'selected' : ''}>${esc(x.nombre)}</option>`).join('')}</select></label>
     </div>
     <div class="row" style="margin-top:10px"><button class="btn sm" data-act="rotar" data-d="-45">⟲ 45°</button><button class="btn sm" data-act="rotar" data-d="45">⟳ 45°</button><button class="btn sm" data-act="dupMesa">Duplicar</button><button class="btn sm dng" data-act="delMesa">Eliminar</button></div>`
@@ -1162,7 +1185,7 @@ function renderEdit() {
 
 /* ---------------- DRAWER DE MESA ---------------- */
 function abrirMesa(id) {
-  SEL = id; if (CART.mesa !== id) { const c = D().carta, hay = k => c.some(p => p.cat === k && p.activo !== false); CART = { mesa: id, items: {}, cat: CATS.find(hay) || 'Bebidas', q: '' }; }
+  SEL = id; if (CART.mesa !== id) { const c = D().carta, hay = k => c.some(p => p.cat === k && p.activo !== false); CART = { mesa: id, items: {}, notas: {}, cat: CATS.find(hay) || 'Bebidas', q: '' }; }
   $('#drawer').classList.add('open'); DR_SIG = ''; renderDrawer(true); G.lastVer = -1;
 }
 function cerrarDrawer() { if (!SEL) return; SEL = null; $('#drawer').classList.remove('open'); G.lastVer = -1; }
@@ -1174,7 +1197,7 @@ function renderDrawer(force) {
   const resHoy = resPorFecha(d, dkey(now)).filter(r => r.mesaId === m.id && pendRes(r)).sort((a, b) => resTs(a) - resTs(b));
   const sig = [m.id, e.k, e.r?.id, v ? JSON.stringify([v.pedidos.map(p => [p.id, !!p.listo, !!p.entregado]), v.meseroId, v.t, v.pax]) : '', esperando.length, resHoy.length, d.staff.length].join('|');
   if (!force && sig === DR_SIG) return; DR_SIG = sig;
-  $('#dr-head').innerHTML = `<h2>Mesa ${m.nro}</h2><div><span class="st" style="--c:${es.c}">${es.l}</span><div class="muted" style="font-size:12px;margin-top:4px">${esc(zonaById(d, m.zonaId)?.nombre)} · ${m.cap} personas · ${m.forma}</div></div><button class="x" data-act="cerrarDrawer">✕</button>`;
+  $('#dr-head').innerHTML = `<h2>${nomMesa(m)}</h2><div><span class="st" style="--c:${es.c}">${es.l}</span><div class="muted" style="font-size:12px;margin-top:4px">${esc(zonaById(d, m.zonaId)?.nombre)} · ${m.cap} personas · ${m.forma}</div></div><button class="x" data-act="cerrarDrawer">✕</button>`;
   const staffOpts = sel => d.staff.map(s => `<option value="${s.id}" ${s.id === sel ? 'selected' : ''}>${esc(s.nombre)}</option>`).join('');
   let body = '', foot = '';
   if (!v) {
@@ -1196,10 +1219,10 @@ function renderDrawer(force) {
       <label class="f full">Mesero<select data-chg="visitaProp" data-k="meseroId">${staffOpts(v.meseroId)}</select></label></div>
       <div class="muted" style="font-size:12px;margin-top:8px">Origen: ${ORIGEN[v.origen] || v.origen}${v.t.llegada < v.t.sentado - MIN ? ` · esperó ${dur(v.t.sentado - v.t.llegada)}` : ''}</div></div>`;
     if (v.pedidos.length) body += `<div class="box"><h4>Comanda</h4>${v.pedidos.map((p, i) => `<div class="ped"><header>Pedido ${i + 1} · ${hhmm(p.ts)}
-      ${!p.listo ? `<span class="pill">En cocina <span data-since="${p.ts}"></span></span><button class="btn sm" data-act="pedListo" data-v="${v.id}" data-p="${p.id}">Listo</button>`
+      ${!p.listo ? `<span class="pill">En ${ESTACIONES[estPed(p)].toLowerCase()} <span data-since="${p.ts}"></span></span><button class="btn sm" data-act="pedListo" data-v="${v.id}" data-p="${p.id}">Listo</button>`
         : !p.entregado ? `<span class="pill late">Listo hace <span data-since="${p.listo}"></span></span><button class="btn sm ok" data-act="pedEntregar" data-v="${v.id}" data-p="${p.id}">Entregado</button>`
-        : `<span class="pill">Servido · cocina ${dur(p.listo - p.ts)}</span>`}</header>
-      <ul>${p.items.map(it => `<li>${it.q}× ${esc(it.nom)} <span class="muted">${money(it.pre * it.q)}</span></li>`).join('')}</ul></div>`).join('')}</div>`;
+        : `<span class="pill">Servido · ${ESTACIONES[estPed(p)].toLowerCase()} ${dur(p.listo - p.ts)}</span>`}</header>
+      <ul>${p.items.map(it => `<li>${it.q}× ${esc(it.nom)} <span class="muted">${money(it.pre * it.q)}</span>${it.nota ? `<div class="nota">↳ ${esc(it.nota)}</div>` : ''}</li>`).join('')}</ul></div>`).join('')}</div>`;
     const ev = [['Llegada', v.t.llegada], ['Sentado', v.t.sentado]];
     v.pedidos.forEach((p, i) => { ev.push([`Pedido ${i + 1} enviado`, p.ts]); if (p.listo) ev.push([`Pedido ${i + 1} listo`, p.listo]); if (p.entregado) ev.push([`Pedido ${i + 1} servido`, p.entregado]); });
     ev.push(['Cuenta pedida', v.t.cuenta], ['Pagado', v.t.pago], ['Clientes salen', v.t.liberada]);
@@ -1236,8 +1259,10 @@ function renderCartParts() {
   $('#cart-prods').innerHTML = ps.map(p => `<button class="prod" data-act="cartAdd" data-id="${p.id}"><span>${esc(p.nom)}</span><b>${money(p.pre)}</b></button>`).join('') || '<span class="muted">Sin resultados</span>';
   const lines = Object.entries(CART.items).map(([id, q]) => ({ p: d.carta.find(x => x.id === id), q })).filter(x => x.p);
   const tot = sum(lines.map(l => l.p.pre * l.q));
-  $('#cart-lines').innerHTML = lines.length ? lines.map(l => `<div class="cl"><span>${esc(l.p.nom)}</span><button data-act="cartQty" data-id="${l.p.id}" data-d="-1">−</button><b class="mono">${l.q}</b><button data-act="cartQty" data-id="${l.p.id}" data-d="1">+</button><b class="mono" style="width:76px;text-align:right">${money(l.p.pre * l.q)}</b></div>`).join('')
-    + `<button class="btn pri" style="width:100%;margin-top:10px" data-act="enviarPedido">Enviar a cocina · ${money(tot)}</button>` : '<p class="muted" style="font-size:12px;margin:6px 0 0">Toca productos para agregarlos al pedido.</p>';
+  const ests = [...new Set(lines.map(l => estProd(l.p)))].map(e => ESTACIONES[e].toLowerCase());
+  $('#cart-lines').innerHTML = lines.length ? lines.map(l => `<div class="cl"><span>${esc(l.p.nom)} <small class="est est-${estProd(l.p)}">${ESTACIONES[estProd(l.p)]}</small></span><button data-act="cartQty" data-id="${l.p.id}" data-d="-1">−</button><b class="mono">${l.q}</b><button data-act="cartQty" data-id="${l.p.id}" data-d="1">+</button><b class="mono" style="width:76px;text-align:right">${money(l.p.pre * l.q)}</b></div>
+      <input class="in cl-nota" data-inp="cartNota" data-id="${l.p.id}" value="${esc(CART.notas[l.p.id] || '')}" placeholder="Nota: sin hielo, término medio, alergia…" maxlength="80">`).join('')
+    + `<button class="btn pri" style="width:100%;margin-top:10px" data-act="enviarPedido">Enviar a ${ests.join(' y ')} · ${money(tot)}</button>` : '<p class="muted" style="font-size:12px;margin:6px 0 0">Toca productos para agregarlos al pedido.</p>';
 }
 
 /* ---------------- RESERVAS ---------------- */
@@ -1281,9 +1306,9 @@ function renderReservas(full) {
   const EST = { pendiente: ['Pendiente', '#94a3b8'], confirmada: ['Confirmada', '#2563eb'], sentada: ['Sentada', '#16a34a'], 'no-show': ['No-show', '#dc2626'], cancelada: ['Cancelada', '#64748b'] };
   $('#rs-lista').innerHTML = R.length ? `<table class="t"><thead><tr><th>Hora</th><th>Cliente</th><th class="n">Pax</th><th>Mesa</th><th>Canal</th><th>Estado</th><th></th></tr></thead><tbody>${R.map(r => {
     const atr = pendRes(r) && now > resTs(r) + 15 * MIN;
-    const mesas = d.mesas.filter(m => m.cap >= r.pax).sort((a, b) => a.nro - b.nro);
+    const mesas = d.mesas.filter(m => m.cap >= r.pax).sort(ordMesa);
     return `<tr><td class="mono"><b>${r.hora}</b></td><td>${esc(r.nombre)}${r.notas ? `<div class="muted" style="font-size:11px">${esc(r.notas)}</div>` : ''}</td><td class="n">${r.pax}</td>
-      <td>${pendRes(r) ? `<select class="in" style="padding:4px 6px" data-chg="resMesa" data-id="${r.id}"><option value="">—</option>${mesas.map(m => `<option value="${m.id}" ${m.id === r.mesaId ? 'selected' : ''}>M${m.nro} (${m.cap})</option>`).join('')}</select>` : (mesaById(d, r.mesaReal || r.mesaId) ? 'M' + mesaById(d, r.mesaReal || r.mesaId).nro : '—')}</td>
+      <td>${pendRes(r) ? `<select class="in" style="padding:4px 6px" data-chg="resMesa" data-id="${r.id}"><option value="">—</option>${mesas.map(m => `<option value="${m.id}" ${m.id === r.mesaId ? 'selected' : ''}>${cod(m)} (${m.cap})</option>`).join('')}</select>` : (mesaById(d, r.mesaReal || r.mesaId) ? 'M' + mesaById(d, r.mesaReal || r.mesaId).nro : '—')}</td>
       <td>${r.canal}</td><td><span class="st" style="--c:${EST[r.estado][1]}">${EST[r.estado][0]}</span>${atr ? ' <span class="pill late">Atrasada</span>' : ''}</td>
       <td style="white-space:nowrap">${pendRes(r) ? `${r.estado === 'pendiente' ? `<button class="btn sm" data-act="resConfirmar" data-id="${r.id}">Confirmar</button>` : ''}
         <button class="btn sm pri" data-act="resCheckin" data-id="${r.id}">Llegó</button>
@@ -1294,7 +1319,7 @@ function renderReservas(full) {
 }
 function opcionesMesaReserva() {
   const d = D(), pax = +($('#rs-pax')?.value || 2), s = $('#rs-mesa'); if (!s) return;
-  s.innerHTML = `<option value="">Automática</option>` + d.mesas.filter(m => m.cap >= pax).sort((a, b) => a.nro - b.nro).map(m => `<option value="${m.id}">M${m.nro} · ${m.cap}p · ${esc(zonaById(d, m.zonaId)?.nombre)}</option>`).join('');
+  s.innerHTML = `<option value="">Automática</option>` + d.mesas.filter(m => m.cap >= pax).sort(ordMesa).map(m => `<option value="${m.id}">${cod(m)} · ${m.cap}p · ${esc(zonaById(d, m.zonaId)?.nombre)}</option>`).join('');
 }
 function gantt(d, f, now) {
   const ini = Math.floor(Math.min(...d.config.servicios.map(s => hnum(s.ini)))) - 0.5, fin = Math.min(24.5, Math.ceil(Math.max(...d.config.servicios.map(s => hnum(s.fin)))) + 1);
@@ -1302,14 +1327,14 @@ function gantt(d, f, now) {
   const x = t => clamp((t - t0) / span * 100, 0, 100);
   const vis = d.visitas.filter(v => v.estado !== 'anulada' && dkey(v.t.sentado) === f), res = resPorFecha(d, f).filter(pendRes);
   let axis = ''; for (let h = Math.ceil(ini); h <= fin; h++) axis += `<span style="left:${x(t0 - ini * HORA + h * HORA)}%">${pad(h % 24)}:00</span>`;
-  const rows = d.mesas.slice().sort((a, b) => a.nro - b.nro).map(m => {
+  const rows = d.mesas.slice().sort(ordMesa).map(m => {
     let bars = '';
     for (const v of vis.filter(v => v.mesaId === m.id)) {
       const end = v.t.limpia || now, l = x(v.t.sentado), w = Math.max(.4, x(end) - l), e = v.estado === 'activa' ? ESTADOS[etapa(v)].c : '#5b7db1';
       bars += `<div class="g-bar" style="left:${l}%;width:${w}%;background:${e}" data-tip="${esc(`${v.nombre || 'Cliente'} · ${v.pax}p · ${ORIGEN[v.origen]}\nSentado ${hhmm(v.t.sentado)} → ${v.t.limpia ? hhmm(v.t.limpia) : 'en curso'}\nOcupación ${dur((v.t.liberada || now) - v.t.sentado)} · ${money(totalVisita(v))}`)}">${v.pax}p</div>`;
     }
     for (const r of res.filter(r => r.mesaId === m.id)) { const l = x(resTs(r)), w = x(resTs(r) + 90 * MIN) - l; bars += `<div class="g-bar g-res" style="left:${l}%;width:${w}%" data-tip="${esc(`Reserva ${r.hora} · ${r.nombre} · ${r.pax}p\n${r.canal} · ${r.estado}`)}">${esc(r.nombre.split(' ')[0])}</div>`; }
-    return `<div class="g-row"><div class="g-lab">M${m.nro} <span class="muted">${m.cap}p</span></div><div class="g-track">${bars}</div></div>`;
+    return `<div class="g-row"><div class="g-lab">${cod(m)} <span class="muted">${m.cap}p</span></div><div class="g-track">${bars}</div></div>`;
   }).join('');
   const nowL = dkey(now) === f ? `<div class="g-now" style="left:calc(78px + (100% - 78px) * ${x(now) / 100})"></div>` : '';
   return `<div class="gantt"><div class="g-axis">${axis}</div>${nowL}${rows}</div>`;
@@ -1343,7 +1368,7 @@ function renderEspera(full) {
     const libres = d.mesas.filter(m => m.cap >= e.pax && !ACT.get(m.id)).sort((a, b) => a.cap - b.cap || a.nro - b.nro);
     return `<tr><td>${i + 1}</td><td>${esc(e.nombre)}<div class="muted" style="font-size:11px">${esc(e.tel || '')}</div></td><td class="n">${e.pax}</td><td class="mono">${hhmm(e.llegada)}</td>
       <td class="n"><b data-since="${e.llegada}" data-warn="${Math.max(1, e.cotizado) * MIN}" data-late="${(e.cotizado + 5) * MIN}"></b></td><td class="n">${e.cotizado}m</td>
-      <td>${libres.length ? `<select class="in" style="padding:4px 6px" id="es-m-${e.id}">${libres.map(m => `<option value="${m.id}">M${m.nro} (${m.cap})</option>`).join('')}</select>` : '<span class="muted">Sin mesa libre</span>'}</td>
+      <td>${libres.length ? `<select class="in" style="padding:4px 6px" id="es-m-${e.id}">${libres.map(m => `<option value="${m.id}">${cod(m)} (${m.cap})</option>`).join('')}</select>` : '<span class="muted">Sin mesa libre</span>'}</td>
       <td style="white-space:nowrap">${libres.length ? `<button class="btn sm pri" data-act="esperaSentar" data-id="${e.id}">Sentar</button>` : ''} <button class="btn sm dng" data-act="esperaAbandono" data-id="${e.id}">Se fue</button></td></tr>`;
   }).join('')}</tbody></table>` : '<div class="empty">Nadie esperando 🎉</div>';
   const H = E.filter(e => e.estado !== 'esperando').sort((a, b) => b.llegada - a.llegada);
@@ -1355,24 +1380,24 @@ function renderEspera(full) {
 }
 
 /* ---------------- COCINA (KDS) ---------------- */
-function renderCocina() {
+function renderCocina(est = 'cocina') {
   const d = D(), now = Clock.now(), f = dkey(now), u = d.config.umbrales;
   const prep = [], listos = [];
-  for (const v of ACT.values()) for (const p of v.pedidos) { if (!p.listo) prep.push({ v, p }); else if (!p.entregado) listos.push({ v, p }); }
+  for (const v of ACT.values()) for (const p of v.pedidos) { if (estPed(p) !== est) continue; if (!p.listo) prep.push({ v, p }); else if (!p.entregado) listos.push({ v, p }); }
   prep.sort((a, b) => a.p.ts - b.p.ts); listos.sort((a, b) => a.p.listo - b.p.listo);
-  const hoy = []; for (const v of d.visitas) { if (v.t.sentado < now - 2 * DIA) continue; for (const p of v.pedidos) if (p.listo && dkey(p.ts) === f) hoy.push(p.listo - p.ts); }
+  const hoy = []; for (const v of d.visitas) { if (v.t.sentado < now - 2 * DIA) continue; for (const p of v.pedidos) if (p.listo && dkey(p.ts) === f && estPed(p) === est) hoy.push(p.listo - p.ts); }
   const card = ({ v, p }, listo) => {
     const m = mesaById(d, v.mesaId), maxPrep = Math.max(...p.items.map(i => i.prep || 10));
     const warn = listo ? u.servir * MIN : maxPrep * MIN, late = listo ? u.servir * 2 * MIN : (maxPrep + u.cocinaExtra) * MIN;
-    return `<div class="tk" style="--c:${listo ? ESTADOS.servir.c : ESTADOS.cocina.c}"><header>Mesa ${m?.nro ?? '?'} <span data-since="${listo ? p.listo : p.ts}" data-warn="${warn}" data-late="${late}"></span></header>
+    return `<div class="tk" style="--c:${listo ? ESTADOS.servir.c : ESTADOS.cocina.c}"><header>${m ? nomMesa(m) : 'Mesa ?'}${v.nombre ? ' · ' + esc(v.nombre) : ''} <span data-since="${listo ? p.listo : p.ts}" data-warn="${warn}" data-late="${late}"></span></header>
       <small>${hhmm(p.ts)} · ${esc(staffById(d, v.meseroId)?.nombre || '—')} · ${v.pax} pax · prep. est. ${maxPrep} min</small>
-      <ul>${p.items.map(i => `<li><b>${i.q}×</b> ${esc(i.nom)}</li>`).join('')}</ul>
+      <ul>${p.items.map(i => `<li><b>${i.q}×</b> ${esc(i.nom)}${i.nota ? `<div class="nota">↳ ${esc(i.nota)}</div>` : ''}</li>`).join('')}</ul>
       ${listo ? `<button class="btn ok" data-act="pedEntregar" data-v="${v.id}" data-p="${p.id}">Entregado en mesa</button>` : `<button class="btn pri" data-act="pedListo" data-v="${v.id}" data-p="${p.id}">✓ Listo para servir</button>`}</div>`;
   };
-  $('#v-cocina').innerHTML = `<div class="kpis" style="margin-bottom:16px">
-      <div class="kpi"><small>En preparación</small><b>${prep.length}</b><span>${sum(prep.map(x => sum(x.p.items.map(i => i.q))))} platos/bebidas</span></div>
+  $('#v-' + est).innerHTML = `<div class="kpis" style="margin-bottom:16px">
+      <div class="kpi"><small>En preparación</small><b>${prep.length}</b><span>${sum(prep.map(x => sum(x.p.items.map(i => i.q))))} ${est === 'barra' ? 'tragos y bebidas' : 'platos'}</span></div>
       <div class="kpi"><small>Esperando garzón</small><b>${listos.length}</b><span>listos sin entregar</span></div>
-      <div class="kpi"><small>Tiempo cocina hoy</small><b>${dur(avg(hoy))}</b><span>${hoy.length} pedidos</span></div>
+      <div class="kpi"><small>Tiempo ${ESTACIONES[est].toLowerCase()} hoy</small><b>${dur(avg(hoy))}</b><span>${hoy.length} pedidos</span></div>
       <div class="kpi"><small>Pedido más lento hoy</small><b>${dur(hoy.length ? Math.max(...hoy) : null)}</b><span>&nbsp;</span></div></div>
     <div class="kds"><div class="kcol"><h3>🔥 En preparación (${prep.length})</h3><div class="tickets">${prep.map(x => card(x, false)).join('') || '<div class="empty">Sin pedidos pendientes</div>'}</div></div>
     <div class="kcol"><h3>🛎️ Listos para servir (${listos.length})</h3><div class="tickets">${listos.map(x => card(x, true)).join('') || '<div class="empty">Nada esperando</div>'}</div></div></div>`;
@@ -1535,7 +1560,7 @@ function renderAnalitica() {
         ${[...a.mes.values()].filter(x => x.V.length).sort((x, y) => sum(y.V.map(v => v.total)) - sum(x.V.map(v => v.total))).map(x => { const P = x.V.filter(v => v.t.pago); return `<tr><td><b>${esc(x.nombre)}</b></td><td class="n">${x.V.length}</td><td class="n">${sum(x.V.map(v => v.pax))}</td><td class="n">${money(sum(P.map(v => v.total)))}</td><td class="n">${money(P.length ? sum(P.map(v => v.total)) / P.length : 0)}</td><td class="n">${money(sum(P.map(v => v.propina)))}</td><td class="n">${dur(avg(x.V.map(v => v.t.primerPedido && v.t.primerPedido - v.t.sentado)))}</td><td class="n">${dur(avg(P.map(v => v.t.pago - v.t.cuenta)))}</td><td class="n">${dur(avg(x.V.filter(v => v.t.liberada).map(v => v.t.liberada - v.t.sentado)))}</td></tr>`; }).join('') || '<tr><td colspan="9" class="empty">Sin datos</td></tr>'}</tbody></table></div>
       <div class="card span2"><h3>Rendimiento por mesa</h3><p class="sub">“Uso” = tiempo ocupada / horas de servicio de los días operados.</p>
         <table class="t"><thead><tr><th>Mesa</th><th>Zona</th><th class="n">Cap.</th><th class="n">Visitas</th><th class="n">Rotación/día</th><th class="n">Ocupación media</th><th class="n">Uso</th><th class="n">Personas/visita</th><th class="n">Ventas</th><th class="n">Venta/asiento</th></tr></thead><tbody>
-        ${a.mesas.sort((x, y) => x.m.nro - y.m.nro).map(x => `<tr><td><b>M${x.m.nro}</b></td><td>${esc(zonaById(d, x.m.zonaId)?.nombre)}</td><td class="n">${x.m.cap}</td><td class="n">${x.n}</td><td class="n">${num(x.n / a.diasOp, 2)}</td><td class="n">${dur(x.occ)}</td><td class="n">${pct(x.uso)}</td><td class="n">${num(x.n ? x.pax / x.n : null, 1)}</td><td class="n">${money(x.ventas)}</td><td class="n">${money(x.ventas / x.m.cap)}</td></tr>`).join('')}</tbody></table></div>
+        ${a.mesas.sort((x, y) => ordMesa(x.m, y.m)).map(x => `<tr><td><b>${cod(x.m)}</b></td><td>${esc(zonaById(d, x.m.zonaId)?.nombre)}</td><td class="n">${x.m.cap}</td><td class="n">${x.n}</td><td class="n">${num(x.n / a.diasOp, 2)}</td><td class="n">${dur(x.occ)}</td><td class="n">${pct(x.uso)}</td><td class="n">${num(x.n ? x.pax / x.n : null, 1)}</td><td class="n">${money(x.ventas)}</td><td class="n">${money(x.ventas / x.m.cap)}</td></tr>`).join('')}</tbody></table></div>
       <div class="card span2"><h3>Por tamaño de grupo</h3><p class="sub">Cómo cambian duración y gasto según el número de personas.</p>
         <table class="t"><thead><tr><th>Personas</th><th class="n">Visitas</th><th class="n">% visitas</th><th class="n">Ocupación media</th><th class="n">Ticket medio</th><th class="n">Gasto por persona</th></tr></thead><tbody>
         ${[...a.grupos.entries()].sort((x, y) => x[0] - y[0]).map(([k, vs]) => `<tr><td><b>${k}</b></td><td class="n">${vs.length}</td><td class="n">${pct(vs.length / a.P.length)}</td><td class="n">${dur(avg(vs.filter(v => v.t.liberada).map(v => v.t.liberada - v.t.sentado)))}</td><td class="n">${money(sum(vs.map(v => v.total)) / vs.length)}</td><td class="n">${money(sum(vs.map(v => v.total)) / sum(vs.map(v => v.pax)))}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">Sin datos</td></tr>'}</tbody></table></div>
@@ -1569,10 +1594,11 @@ function renderConfig() {
   const d = D(), u = d.config.umbrales;
   const bytes = (localStorage.getItem(KEY) || '').length;
   $('#v-config').innerHTML = `<div class="grid g2">
-    <div class="card span2"><h3>Carta</h3><p class="sub">El tiempo de preparación se usa para alertas en cocina y en la maqueta.</p>
-      <table class="t"><thead><tr><th>Producto</th><th>Categoría</th><th class="n">Precio</th><th class="n">Prep. (min)</th><th>Activo</th><th></th></tr></thead><tbody>
+    <div class="card span2"><h3>Carta</h3><p class="sub">“Prepara” define si el pedido va a la pantalla de cocina o de barra. El tiempo de preparación se usa para las alertas.</p>
+      <table class="t"><thead><tr><th>Producto</th><th>Categoría</th><th>Prepara</th><th class="n">Precio</th><th class="n">Prep. (min)</th><th>Activo</th><th></th></tr></thead><tbody>
       ${d.carta.map(p => `<tr><td><input class="in" style="width:100%" value="${esc(p.nom)}" data-chg="cartaProp" data-id="${p.id}" data-k="nom"></td>
         <td><select class="in" data-chg="cartaProp" data-id="${p.id}" data-k="cat">${CATS.map(c => `<option ${c === p.cat ? 'selected' : ''}>${c}</option>`).join('')}</select></td>
+        <td><select class="in" data-chg="cartaProp" data-id="${p.id}" data-k="est">${Object.entries(ESTACIONES).map(([k, l]) => `<option value="${k}" ${k === estProd(p) ? 'selected' : ''}>${l}</option>`).join('')}</select></td>
         <td class="n"><input class="in" type="number" style="width:110px" value="${p.pre}" data-chg="cartaProp" data-id="${p.id}" data-k="pre"></td>
         <td class="n"><input class="in" type="number" style="width:80px" value="${p.prep}" data-chg="cartaProp" data-id="${p.id}" data-k="prep"></td>
         <td><input type="checkbox" ${p.activo !== false ? 'checked' : ''} data-chg="cartaProp" data-id="${p.id}" data-k="activo"></td>
@@ -1610,7 +1636,8 @@ const RENDER = {
   sala: () => renderSala(),
   reservas: full => renderReservas(full),
   espera: full => renderEspera(full),
-  cocina: () => renderCocina(),
+  cocina: () => renderCocina('cocina'),
+  barra: () => renderCocina('barra'),
   analitica: full => { if (full) renderAnalitica(); },
   config: full => { if (full) renderConfig(); },
 };
@@ -1628,7 +1655,7 @@ function checkin(r) {
     m = alt;
   }
   A.sentar(d, ACT, { mesa: m, pax: r.pax, nombre: r.nombre, origen: 'reserva', reserva: r }, now);
-  changed(); toast(`${r.nombre} sentado en Mesa ${m.nro}`);
+  changed(); toast(`${r.nombre} sentado en ${nomMesa(m)}`);
 }
 const UI = {
   async sede(el) {
@@ -1669,13 +1696,13 @@ const UI = {
     construirZona(k === 'ancho' || k === 'fondo'); changed(); },
   modo(el) { G.modo = el.dataset.m; $$('[data-act="modo"]').forEach(b => b.classList.toggle('on', b === el)); EDIT_SEL = null; cerrarDrawer(); G.lastVer = -1; for (const o of G.mesas.values()) o.key = null; renderSala(); },
   cam(el) { const c = el.dataset.c; if (c === 'rot') { G.controls.autoRotate = !G.controls.autoRotate; el.classList.toggle('on', G.controls.autoRotate); } else encuadrar(c); },
-  addMesa(el) { const d = D(), z = zonaActual(), f = el.dataset.f; const m = mesaN(z.id, Math.max(0, ...d.mesas.map(m => m.nro)) + 1, f, f === 'rectangular' ? 6 : f === 'circular' ? 4 : 2, 0, 0); d.mesas.push(m); EDIT_SEL = m.id; construirZona(false); changed(); },
+  addMesa(el) { const d = D(), z = zonaActual(), f = el.dataset.f; const m = mesaN(z.id, Math.max(0, ...d.mesas.filter(x => esBarra(x) === (f === 'barra')).map(m => m.nro)) + 1, f, f === 'rectangular' ? 6 : f === 'circular' ? 4 : f === 'barra' ? 1 : 2, f === 'barra' ? 0 : 0, f === 'barra' ? -z.fondo / 2 + 1.6 : 0); d.mesas.push(m); EDIT_SEL = m.id; construirZona(false); changed(); },
   mesaProp(el) { const d = D(), m = mesaById(d, EDIT_SEL); if (!m) return; const k = el.dataset.k; let v = el.value;
-    if (k === 'nro') { v = +v; if (d.mesas.some(x => x !== m && x.nro === v)) { toast('Ya existe una mesa con ese número.'); el.value = m.nro; return; } }
+    if (k === 'nro') { v = +v; if (d.mesas.some(x => x !== m && x.nro === v && esBarra(x) === esBarra(m))) { toast('Ya existe una mesa con ese número.'); el.value = m.nro; return; } }
     if (k === 'cap') v = clamp(+v, 1, 12);
     m[k] = v; if (k === 'zonaId') { const z = zonaById(d, v); m.x = 0; m.z = 0; d.zonaActual = z.id; } construirZona(k === 'zonaId'); changed(); },
   rotar(el) { const m = mesaById(D(), EDIT_SEL); if (!m) return; m.rot = ((m.rot || 0) + +el.dataset.d + 360) % 360; construirZona(false); changed(); },
-  dupMesa() { const d = D(), m = mesaById(d, EDIT_SEL); if (!m) return; const z = zonaActual(); const n = { ...m, id: uid(), nro: Math.max(...d.mesas.map(x => x.nro)) + 1, x: clamp(m.x + 1.5, -z.ancho / 2 + .6, z.ancho / 2 - .6), z: clamp(m.z + 1.5, -z.fondo / 2 + .6, z.fondo / 2 - .6) }; d.mesas.push(n); EDIT_SEL = n.id; construirZona(false); changed(); },
+  dupMesa() { const d = D(), m = mesaById(d, EDIT_SEL); if (!m) return; const z = zonaActual(); const n = { ...m, id: uid(), nro: Math.max(...d.mesas.filter(x => esBarra(x) === esBarra(m)).map(x => x.nro)) + 1, x: clamp(m.x + 1.5, -z.ancho / 2 + .6, z.ancho / 2 - .6), z: clamp(m.z + 1.5, -z.fondo / 2 + .6, z.fondo / 2 - .6) }; d.mesas.push(n); EDIT_SEL = n.id; construirZona(false); changed(); },
   delMesa() { const d = D(); if (ACT.get(EDIT_SEL)) return toast('La mesa está ocupada.'); d.mesas = d.mesas.filter(m => m.id !== EDIT_SEL); EDIT_SEL = null; construirZona(false); changed(); },
   cerrarDrawer() { cerrarDrawer(); },
   sentar() { const d = D(), m = mesaById(d, SEL); if (ACT.get(m.id)) return; A.sentar(d, ACT, { mesa: m, pax: +$('#dr-pax').value || 1, nombre: $('#dr-nombre').value.trim(), meseroId: $('#dr-mesero').value, origen: 'directo' }, Clock.now()); changed(); renderDrawer(true); },
@@ -1684,8 +1711,15 @@ const UI = {
   visitaProp(el) { const v = ACT.get(SEL); if (!v) return; const k = el.dataset.k; v[k] = k === 'pax' ? Math.max(1, +el.value) : el.value; changed(); },
   cartCat(el) { CART.cat = el.dataset.c; CART.q = ''; $('#cart-q').value = ''; renderCartParts(); },
   cartAdd(el) { CART.items[el.dataset.id] = (CART.items[el.dataset.id] || 0) + 1; renderCartParts(); },
-  cartQty(el) { const id = el.dataset.id; CART.items[id] = (CART.items[id] || 0) + +el.dataset.d; if (CART.items[id] <= 0) delete CART.items[id]; renderCartParts(); },
-  enviarPedido() { const d = D(), v = ACT.get(SEL); if (!v) return; const items = Object.entries(CART.items).map(([id, q]) => { const p = d.carta.find(x => x.id === id); return p && { pid: p.id, nom: p.nom, cat: p.cat, pre: p.pre, prep: p.prep, q }; }).filter(Boolean); if (!items.length) return; A.pedido(v, items, Clock.now()); CART.items = {}; changed(); renderDrawer(true); toast('Pedido enviado a cocina'); },
+  cartQty(el) { const id = el.dataset.id; CART.items[id] = (CART.items[id] || 0) + +el.dataset.d; if (CART.items[id] <= 0) { delete CART.items[id]; delete CART.notas[id]; } renderCartParts(); },
+  enviarPedido() {
+    const d = D(), v = ACT.get(SEL); if (!v) return;
+    const items = Object.entries(CART.items).map(([id, q]) => { const p = d.carta.find(x => x.id === id); const nota = (CART.notas[id] || '').trim(); return p && { pid: p.id, nom: p.nom, cat: p.cat, pre: p.pre, prep: p.prep, q, est: estProd(p), ...(nota ? { nota } : {}) }; }).filter(Boolean);
+    if (!items.length) return;
+    const now = Clock.now(), destinos = [];
+    for (const est of Object.keys(ESTACIONES)) { const its = items.filter(i => i.est === est); if (its.length) { A.pedido(v, its, now).est = est; destinos.push(ESTACIONES[est].toLowerCase()); } }
+    CART.items = {}; CART.notas = {}; changed(); renderDrawer(true); toast('Pedido enviado a ' + destinos.join(' y '));
+  },
   pedListo(el) { const v = ctxVisita(el.dataset.v), p = v?.pedidos.find(p => p.id === el.dataset.p); if (p) { A.listo(p, Clock.now()); changed(); } },
   pedEntregar(el) { const v = ctxVisita(el.dataset.v), p = v?.pedidos.find(p => p.id === el.dataset.p); if (p) { A.entregar(p, Clock.now()); changed(); } },
   pedirCuenta() { const v = ACT.get(SEL); if (v) { A.cuenta(v, Clock.now()); changed(); renderDrawer(true); } },
@@ -1721,7 +1755,7 @@ const UI = {
   addEspera() { const d = D(), nombre = $('#es-nombre').value.trim() || 'Cliente', pax = +$('#es-pax').value || 2, now = Clock.now();
     d.espera.push({ id: uid(), nombre, pax, tel: $('#es-tel').value.trim(), llegada: now, cotizado: estimarEspera(d, ACT, pax, now), estado: 'esperando', sentado: null, salida: null });
     $('#es-nombre').value = ''; $('#es-tel').value = ''; changed(); toast(nombre + ' agregado a la lista de espera'); },
-  esperaSentar(el) { const d = D(), e = d.espera.find(x => x.id === el.dataset.id), m = mesaById(d, $('#es-m-' + e.id)?.value); if (!m || ACT.get(m.id)) return; A.sentar(d, ACT, { mesa: m, pax: e.pax, nombre: e.nombre, origen: 'espera', espera: e }, Clock.now()); changed(); toast(`${e.nombre} sentado en Mesa ${m.nro}`); },
+  esperaSentar(el) { const d = D(), e = d.espera.find(x => x.id === el.dataset.id), m = mesaById(d, $('#es-m-' + e.id)?.value); if (!m || ACT.get(m.id)) return; A.sentar(d, ACT, { mesa: m, pax: e.pax, nombre: e.nombre, origen: 'espera', espera: e }, Clock.now()); changed(); toast(`${e.nombre} sentado en ${nomMesa(m)}`); },
   esperaAbandono(el) { const e = D().espera.find(x => x.id === el.dataset.id); if (e) { e.estado = 'abandono'; e.salida = Clock.now(); delete e._s; changed(); } },
   // analítica
   anRango(el) { AN.r = el.dataset.r; renderAnalitica(); },
@@ -1749,9 +1783,9 @@ const UI = {
 /* =====================================================================
    NUBE (Supabase): acceso, roles, carga y sincronización en tiempo real
    ===================================================================== */
-const ROLES = { dueno: 'Dueño', admin: 'Administrador', cajero: 'Cajero', anfitrion: 'Anfitrión', mesero: 'Mesero', cocina: 'Cocina' };
-const TODAS_VISTAS = ['sala', 'reservas', 'espera', 'cocina', 'analitica', 'config'];
-const VISTAS_ROL = { dueno: TODAS_VISTAS, admin: TODAS_VISTAS, cajero: ['sala', 'reservas', 'espera', 'cocina', 'analitica'], anfitrion: ['sala', 'reservas', 'espera'], mesero: ['sala', 'espera', 'cocina'], cocina: ['cocina'] };
+const ROLES = { dueno: 'Dueño', admin: 'Administrador', cajero: 'Cajero', anfitrion: 'Anfitrión', mesero: 'Mesero', cocina: 'Cocina / Barra' };
+const TODAS_VISTAS = ['sala', 'reservas', 'espera', 'cocina', 'barra', 'analitica', 'config'];
+const VISTAS_ROL = { dueno: TODAS_VISTAS, admin: TODAS_VISTAS, cajero: ['sala', 'reservas', 'espera', 'cocina', 'barra', 'analitica'], anfitrion: ['sala', 'reservas', 'espera'], mesero: ['sala', 'espera', 'cocina', 'barra'], cocina: ['cocina', 'barra'] };
 const COLECCIONES = [['zonas', 'zonas'], ['mesas', 'mesas'], ['carta', 'productos'], ['staff', 'personal'], ['reservas', 'reservas'], ['espera', 'espera'], ['visitas', 'visitas']];
 const TABLAS_CONFIG = ['zonas', 'mesas', 'productos', 'personal'];
 const COL_DE = Object.fromEntries(COLECCIONES.map(([c, t]) => [t, c]));
@@ -1788,6 +1822,7 @@ function plantillaMirador() {
   [-7.5, -3.75, 0, 3.75, 7.5].forEach(x => t.mesas.push(mesaN(zs.id, n++, 'circular', 2, x, -2.4)));
   [-6, -2, 2, 6].forEach(x => t.mesas.push(mesaN(zs.id, n++, 'cuadrada', 4, x, 1.1)));
   [-5, 5].forEach(x => t.mesas.push(mesaN(zs.id, n++, 'rectangular', 6, x, 4.2)));
+  [-3.2, -1.9, -0.65, 0.65, 1.9, 3.2].forEach((x, i) => t.mesas.push(mesaN(zs.id, i + 1, 'barra', 1, x, -zs.fondo / 2 + 1.6)));
   [-6.5, -2.2, 2.2, 6.5].forEach(x => t.mesas.push(mesaN(zt.id, n++, 'circular', 2, x, -2)));
   [-4.5, 0, 4.5].forEach(x => t.mesas.push(mesaN(zt.id, n++, 'cuadrada', 4, x, 1.6)));
   t.carta = [
@@ -2197,7 +2232,7 @@ Object.assign(UI, {
 
 document.addEventListener('click', ev => { const el = ev.target.closest('[data-act]'); if (!el || el.disabled) return; const fn = UI[el.dataset.act]; if (fn) { ev.preventDefault(); fn(el, ev); } });
 document.addEventListener('change', ev => { const el = ev.target.closest('[data-chg]'); if (el) UI[el.dataset.chg]?.(el, ev); });
-document.addEventListener('input', ev => { const el = ev.target; if (el.dataset?.inp === 'cartQ') { CART.q = el.value; renderCartParts(); } });
+document.addEventListener('input', ev => { const el = ev.target; if (el.dataset?.inp === 'cartQ') { CART.q = el.value; renderCartParts(); } else if (el.dataset?.inp === 'cartNota') CART.notas[el.dataset.id] = el.value; });
 document.addEventListener('keydown', ev => { if (ev.key === 'Escape') { cerrarDrawer(); hideTip(); } });
 window.addEventListener('beforeunload', ev => {
   if (NUBE) { if (Nube.pendiente()) { Nube.enviar(); ev.preventDefault(); ev.returnValue = ''; } return; }
@@ -2214,7 +2249,7 @@ setInterval(() => { if (!S.sede) return; if (cerrarVisitasViejas()) changed(); c
 $('#sim-speed').value = String(Clock.speed);
 tickReloj();
 if (NUBE) Nube.iniciar();
-window.SMR = { S: () => S, A, ACT: () => ACT, changed, Clock, SIM, Nube, generarHistorial, analizar: () => analizar(D(), ...rangoFechas()) };
+window.SMR = { S: () => S, A, ACT: () => ACT, changed, abrirMesa, Clock, SIM, Nube, generarHistorial, analizar: () => analizar(D(), ...rangoFechas()) };
 </script>
 </body>
 </html>
