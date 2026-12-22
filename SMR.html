@@ -21,6 +21,7 @@
   --ok:#16a34a; --warn:#d97706; --bad:#dc2626;
 }
 body.t-bellavista{ --brand:#7c3aed; --side:#140f2e; }
+body.t-piso21{ --brand:#b8893b; --side:#0c0c0e; }
 *{box-sizing:border-box}
 html,body{margin:0;height:100%}
 body{font-family:'Plus Jakarta Sans',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:var(--ink);background:var(--bg);overflow:hidden;font-size:14px}
@@ -34,7 +35,7 @@ input,select,textarea{font:inherit;color:inherit}
 #splash h1 span{background:linear-gradient(90deg,#38bdf8,#a78bfa 55%,#f472b6);-webkit-background-clip:text;background-clip:text;color:transparent}
 #splash h1 i{display:inline-block;width:.2em;height:.2em;border-radius:50%;background:#f472b6;margin-left:.04em;box-shadow:0 0 24px #f472b6}
 #splash p{color:#94a3b8;margin:0 0 44px;font-size:15px}
-.sedes{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:28px;max-width:760px;margin:0 auto}
+.sedes{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:24px;max-width:960px;margin:0 auto}
 .sede-btn{padding:44px 30px;background:#0f172a;border:1px solid #ffffff12;border-radius:40px;color:#fff;transition:.25s}
 .sede-btn:hover{transform:translateY(-4px);border-color:#3b82f6;box-shadow:0 30px 60px -20px #3b82f655}
 .sede-btn.bv:hover{border-color:#8b5cf6;box-shadow:0 30px 60px -20px #8b5cf655}
@@ -275,13 +276,14 @@ svg.chart .hit:hover{fill:#0f172a08}
     <div class="sedes">
       <button class="sede-btn" data-act="sede" data-s="vistamare"><div>🌊</div><h2>Vista Mare</h2><small>Comedor + Terraza</small></button>
       <button class="sede-btn bv" data-act="sede" data-s="bellavista"><div>🍸</div><h2>Bellavista</h2><small>Sky Bar</small></button>
+      <button class="sede-btn" data-act="sede" data-s="piso21"><div>🌃</div><h2>Bar Piso 21</h2><small>Sky bar mirador · carta real</small></button>
     </div>
   </div>
 </div>
 
 <div id="app">
   <aside id="nav">
-    <div class="brand"><div class="logo" id="logo">SMR</div><div><b id="sede-nombre">—</b><button data-act="cambiarSede" id="btn-cambiar">🔄 Cambiar sede</button><span class="rol-pill" id="rol-pill" hidden></span></div></div>
+    <div class="brand"><div class="logo" id="logo">A</div><div><b id="sede-nombre">—</b><button data-act="cambiarSede" id="btn-cambiar">🔄 Cambiar sede</button><span class="rol-pill" id="rol-pill" hidden></span></div></div>
     <nav>
       <button class="nv on" data-act="view" data-v="sala"><span class="ic">🧊</span><span>Sala 3D</span><span class="bd" id="bd-sala"></span></button>
       <button class="nv" data-act="view" data-v="reservas"><span class="ic">📅</span><span>Reservas</span><span class="bd" id="bd-reservas"></span></button>
@@ -391,7 +393,7 @@ const Clock = {
    MODELO DE DATOS
    ===================================================================== */
 const KEY = 'SMR_3D_V1';
-const SEDES = { vistamare: { nombre: 'Vista Mare', tema: 't-vistamare' }, bellavista: { nombre: 'Bellavista', tema: 't-bellavista', noche: true } };
+const SEDES = { vistamare: { nombre: 'Vista Mare', tema: 't-vistamare' }, bellavista: { nombre: 'Bellavista', tema: 't-bellavista', noche: true }, piso21: { nombre: 'Bar Piso 21', tema: 't-piso21', noche: true } };
 const CATS = ['Bebidas', 'Entradas', 'Fondos', 'Postres'];
 const CANALES = ['Web', 'Teléfono', 'WhatsApp', 'App', 'Presencial'];
 const METODOS = ['Débito', 'Crédito', 'Efectivo', 'Transferencia'];
@@ -453,7 +455,12 @@ function seed() {
     ['Cheesecake Maracuyá', 'Postres', 5900, 3], ['Volcán de Chocolate', 'Postres', 6500, 9],
   ].map(a => prod(...a));
   bv.staff = ['Valentina Pérez', 'Benjamín Silva', 'Josefa Contreras'].map(nombre => ({ id: uid(), nombre }));
-  return { v: 1, sede: null, sedes: { vistamare: vm, bellavista: bv }, reloj: null, nuevo: true };
+  return { v: 1, sede: null, sedes: { vistamare: vm, bellavista: bv, piso21: sedePiso21() }, reloj: null, nuevo: true };
+}
+function sedePiso21() {
+  const t = plantillaMirador();
+  t.staff = ['Ignacio Fuentes', 'Catalina Vega', 'Tomás Herrera', 'Antonia Rivas (barra)'].map(nombre => ({ id: uid(), nombre }));
+  return t;
 }
 
 /* Importa carta y mesas de la versión 2D anterior (SMR_MASTER_V3) si existe */
@@ -488,6 +495,7 @@ if (NUBE) S = { v: 1, sede: null, sedes: {}, reloj: null };
 else {
   try { S = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { S = null; }
   if (!S || !S.sedes) { S = seed(); migrarV3(S); }
+  else if (!S.sedes.piso21) { S.sedes.piso21 = sedePiso21(); S.nuevoP21 = true; }
 }
 if (S.reloj) { const off = Math.max(0, S.reloj.sim - S.reloj.real); Clock.set(Date.now() + off); }
 
@@ -758,8 +766,8 @@ class Motor {
   hayCola() { return this.d.espera.some(e => e._s && e.estado === 'esperando'); }
 }
 
-function borrarDemo() {
-  for (const d of Object.values(S.sedes)) {
+function borrarDemo(ids = Object.keys(S.sedes)) {
+  for (const d of ids.map(k => S.sedes[k])) {
     d.visitas = d.visitas.filter(v => !v.demo);
     d.reservas = d.reservas.filter(r => !r.demo);
     d.espera = d.espera.filter(e => !e.demo);
@@ -767,10 +775,10 @@ function borrarDemo() {
   }
   VER++; rebuildAct();
 }
-function generarHistorial(dias) {
-  borrarDemo();
+function generarHistorial(dias, ids = Object.keys(S.sedes)) {
+  borrarDemo(ids);
   const hoy = new Date(Clock.now()); hoy.setHours(0, 0, 0, 0);
-  for (const d of Object.values(S.sedes)) {
+  for (const d of ids.map(k => S.sedes[k])) {
     for (let i = dias; i >= 1; i--) {
       const dia = new Date(hoy); dia.setDate(dia.getDate() - i); const f = dkey(dia.getTime());
       const act = new Map(), mo = new Motor(d, act);
@@ -1629,6 +1637,7 @@ const UI = {
     S.sede = id; aplicarTema(); $('#sede-nombre').textContent = SEDES[S.sede].nombre;
     $('#splash').hidden = true; cerrarVisitasViejas(); rebuildAct(); SIM.motor = null; SIM.last = null; SEL = null; EDIT_SEL = null; RES_FECHA = null;
     $$('.view').forEach(v => delete v.dataset.built);
+    if (S.nuevoP21) { delete S.nuevoP21; generarHistorial(21, ['piso21']); }
     if (S.nuevo) { delete S.nuevo; generarHistorial(21); toast('Se generaron 21 días de datos demo para la analítica (puedes borrarlos en Configuración).'); }
     aplicarRol(); G.zonaBuilt = null; irVista(VISTA); changed();
   },
@@ -1725,13 +1734,13 @@ const UI = {
   staffDel(el) { const d = D(); d.staff = d.staff.filter(s => s.id !== el.dataset.id); changed(); renderConfig(); },
   servProp(el) { D().config.servicios[+el.dataset.i][el.dataset.k] = el.value; changed(); },
   umbral(el) { D().config.umbrales[el.dataset.k] = Math.max(1, +el.value); changed(); },
-  genDemo(el) { const n = +el.dataset.n; if (!confirm(`Se generarán ${n} días de operación simulada en ambas sedes (reemplaza los datos demo anteriores; tus registros reales se mantienen). ¿Continuar?`)) return;
+  genDemo(el) { const n = +el.dataset.n; if (!confirm(`Se generarán ${n} días de operación simulada en todos los locales (reemplaza los datos demo anteriores; tus registros reales se mantienen). ¿Continuar?`)) return;
     const t = performance.now(); generarHistorial(n); changed(); toast(`Historial generado en ${Math.round(performance.now() - t)} ms`); const r = RENDER[VISTA]; if (r) r(true); },
-  borrarDemo() { if (!confirm('¿Borrar todos los datos demo/simulados de ambas sedes?')) return; borrarDemo(); changed(); const r = RENDER[VISTA]; if (r) r(true); },
+  borrarDemo() { if (!confirm('¿Borrar todos los datos demo/simulados de todos los locales?')) return; borrarDemo(); changed(); const r = RENDER[VISTA]; if (r) r(true); },
   backup() { S.reloj = { sim: Clock.now(), real: Date.now() }; descargar(`smr_respaldo_${dkey(Date.now())}.json`, JSON.stringify(S), 'application/json'); },
   importarClick() { $('#file-import').click(); },
   importar(el) { const f = el.files[0]; if (!f) return; f.text().then(t => { const x = JSON.parse(t); if (!x.sedes) throw new Error('formato'); x.sede = S.sede; S = x; rebuildAct(); changed(); construirZona(true); renderConfig(); toast('Respaldo restaurado'); }).catch(() => toast('Archivo inválido')); el.value = ''; },
-  resetTodo() { if (!confirm('Esto borra TODO (planos, carta, reservas e historial) de ambas sedes. ¿Seguro?')) return; localStorage.removeItem(KEY); location.reload(); },
+  resetTodo() { if (!confirm('Esto borra TODO (planos, carta, reservas e historial) de todos los locales. ¿Seguro?')) return; localStorage.removeItem(KEY); location.reload(); },
 };
 /* =====================================================================
    NUBE (Supabase): acceso, roles, carga y sincronización en tiempo real
@@ -1771,7 +1780,7 @@ function plantillaMirador() {
   t.config.estilo = 'noche';
   const zs = { id: uid(), nombre: 'Salón Piso 21', ancho: 20, fondo: 12, piso: 'piedra', tipo: 'interior', barra: true, plantas: true };
   const zt = { id: uid(), nombre: 'Terraza Mirador', ancho: 18, fondo: 8, piso: 'deck', tipo: 'terraza', barra: false, plantas: true };
-  t.zonas = [zs, zt]; let n = 1;
+  t.zonas = [zs, zt]; t.zonaActual = zs.id; let n = 1;
   [-7.5, -3.75, 0, 3.75, 7.5].forEach(x => t.mesas.push(mesaN(zs.id, n++, 'circular', 2, x, -2.4)));
   [-6, -2, 2, 6].forEach(x => t.mesas.push(mesaN(zs.id, n++, 'cuadrada', 4, x, 1.1)));
   [-5, 5].forEach(x => t.mesas.push(mesaN(zs.id, n++, 'rectangular', 6, x, 4.2)));
@@ -2083,10 +2092,10 @@ function aplicarTema() {
   if (NUBE) {
     document.body.className = '';
     document.body.style.setProperty('--brand', info.color || '#1d4ed8');
-    const n = (info.negocio || info.nombre || 'Aforia').trim();
-    $('#logo').textContent = n.split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase() || 'A';
     $('#btn-cambiar').textContent = '🔄 Cambiar local';
   } else document.body.className = info.tema || '';
+  const n = (info.negocio || info.nombre || 'Aforia').trim();
+  $('#logo').textContent = n.split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase() || 'A';
   ambiente3D(!!info.noche);
 }
 function aplicarRol() {
