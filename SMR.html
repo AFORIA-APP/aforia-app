@@ -459,6 +459,10 @@ function seed() {
 }
 function sedePiso21() {
   const t = plantillaMirador();
+  // tragos y postres de ejemplo solo para la demostración (la carta real no los trae)
+  t.carta.push(...[['Pisco sour', 'Bebidas', 5900, 3], ['Mojito', 'Bebidas', 6500, 4], ['Gin tonic', 'Bebidas', 7500, 3], ['Aperol spritz', 'Bebidas', 7900, 3],
+    ['Schop', 'Bebidas', 4500, 1], ['Copa de vino', 'Bebidas', 5500, 1], ['Bebida / agua', 'Bebidas', 2500, 1],
+    ['Brownie con helado', 'Postres', 6500, 5], ['Cheesecake', 'Postres', 5900, 3]].map(a => prod(...a)));
   t.staff = ['Ignacio Fuentes', 'Catalina Vega', 'Tomás Herrera', 'Antonia Rivas (barra)'].map(nombre => ({ id: uid(), nombre }));
   return t;
 }
@@ -1158,7 +1162,7 @@ function renderEdit() {
 
 /* ---------------- DRAWER DE MESA ---------------- */
 function abrirMesa(id) {
-  SEL = id; if (CART.mesa !== id) CART = { mesa: id, items: {}, cat: 'Bebidas', q: '' };
+  SEL = id; if (CART.mesa !== id) { const c = D().carta, hay = k => c.some(p => p.cat === k && p.activo !== false); CART = { mesa: id, items: {}, cat: CATS.find(hay) || 'Bebidas', q: '' }; }
   $('#drawer').classList.add('open'); DR_SIG = ''; renderDrawer(true); G.lastVer = -1;
 }
 function cerrarDrawer() { if (!SEL) return; SEL = null; $('#drawer').classList.remove('open'); G.lastVer = -1; }
@@ -1482,7 +1486,7 @@ function renderAnalitica() {
       <button class="btn sm" data-act="anRefrescar">↻ Actualizar</button>
       <button class="btn sm" data-act="exportar" data-t="visitas">⬇ Visitas CSV</button><button class="btn sm" data-act="exportar" data-t="items">⬇ Ítems CSV</button>
       <button class="btn sm" data-act="exportar" data-t="reservas">⬇ Reservas CSV</button><button class="btn sm" data-act="exportar" data-t="espera">⬇ Espera CSV</button></div>
-    ${sinDatos ? `<div class="banner">No hay visitas en este rango. <button class="btn sm pri" data-act="genDemo" data-n="30">Generar 30 días de datos demo</button> o activa “Simular servicio”.</div>` : ''}
+    ${sinDatos ? (NUBE ? `<div class="banner">Aún no hay visitas registradas en este rango. Los indicadores aparecen a medida que el equipo atiende mesas.</div>` : `<div class="banner">No hay visitas en este rango. <button class="btn sm pri" data-act="genDemo" data-n="30">Generar 30 días de datos demo</button> o activa “Simular servicio”.</div>`) : ''}
     ${d.visitas.some(v => v.demo) ? `<p class="muted" style="font-size:12px;margin:0 0 6px">Incluye datos de demostración simulados (se pueden borrar en Configuración).</p>` : ''}
     <div class="sec-t">Ventas</div><div class="kpis">
       ${tile('Ventas', money(a.ventas), `${a.P.length} mesas cobradas`)}
@@ -1590,14 +1594,14 @@ function renderConfig() {
     <div class="card"><h3>Equipo y accesos</h3><p class="sub">Invita por correo y asigna un rol: cada rol ve solo lo que necesita.</p><div id="cfg-equipo" class="muted">Cargando…</div></div>` : ''}
     <div class="card span2"><h3>Datos</h3><p class="sub">${NUBE ? 'Los datos se guardan en la nube y se sincronizan en tiempo real con todos los equipos del local.' : `Todo se guarda en este navegador (localStorage · ${(bytes / 1024 / 1024).toFixed(2).replace('.', ',')} MB usados). Exporta un respaldo para moverlo a otro equipo.`}</p>
       <div class="row">
-        <button class="btn pri" data-act="genDemo" data-n="30">Generar 30 días de historial demo</button>
+        ${NUBE ? (d.visitas.some(v => v.demo) ? '<button class="btn" data-act="borrarDemo">Borrar datos de prueba</button>' : '') : `<button class="btn pri" data-act="genDemo" data-n="30">Generar 30 días de historial demo</button>
         <button class="btn" data-act="genDemo" data-n="14">Generar 14 días</button>
-        <button class="btn" data-act="borrarDemo">Borrar datos demo</button>
+        <button class="btn" data-act="borrarDemo">Borrar datos demo</button>`}
         <span style="flex:1"></span>
         <button class="btn" data-act="backup">⬇ Respaldo JSON</button>
         ${NUBE ? '' : `<button class="btn" data-act="importarClick">⬆ Restaurar respaldo</button>
         <button class="btn dng" data-act="resetTodo">Reiniciar todo</button>`}
-        <button class="btn" data-act="horaReal">🕒 Volver a hora real</button>
+        ${NUBE ? '' : '<button class="btn" data-act="horaReal">🕒 Volver a hora real</button>'}
       </div></div></div>`;
   if (NUBE) renderEquipo();
 }
@@ -1764,8 +1768,8 @@ function canon(o) {
 function cargarScript(src) { return new Promise((ok, mal) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => mal(new Error('No se pudo cargar ' + src)); document.head.appendChild(s); }); }
 /* Plantillas para partir un local nuevo */
 const PLANTILLAS = {
-  restaurante: { ic: '🍽️', t: 'Restaurante', d: 'Comedor con barra y terraza, carta de ejemplo' },
-  mirador: { ic: '🌃', t: 'Bar mirador / sky bar', d: 'Salón con barra, terraza con vista, ambiente de noche y carta Piso 21' },
+  restaurante: { ic: '🍽️', t: 'Restaurante', d: 'Comedor con barra y terraza, con una carta de ejemplo para editar' },
+  mirador: { ic: '🌃', t: 'Bar mirador / sky bar', d: 'Salón con barra, terraza con vista, ambiente de noche y la carta de comida del Piso 21' },
   vacio: { ic: '⬜', t: 'En blanco', d: 'Un salón vacío para armarlo desde cero' },
 };
 function plantillaLocal(tipo = 'restaurante') {
@@ -1797,10 +1801,6 @@ function plantillaMirador() {
     ['Risotto de ají amarillo y lomo saltado', 'Fondos', 20900, 20], ['Risotto de camarones', 'Fondos', 18900, 20], ['Risotto de champiñón (vegetariano)', 'Fondos', 17900, 18],
     ['Risotto al pesto y filete a la bordelesa', 'Fondos', 20900, 22], ['Rice thai de ave', 'Fondos', 17900, 14], ['Rice thai de res', 'Fondos', 18900, 14],
     ['Rice thai de camarón', 'Fondos', 18900, 14], ['Pad thai de camarón', 'Fondos', 18900, 14], ['Pad thai de verduras', 'Fondos', 15900, 12], ['Lomo saltado', 'Fondos', 19900, 15],
-    // Bebidas y postres de ejemplo: reemplazar por la carta real del bar
-    ['Pisco sour', 'Bebidas', 5900, 3], ['Mojito', 'Bebidas', 6500, 4], ['Gin tonic', 'Bebidas', 7500, 3], ['Aperol spritz', 'Bebidas', 7900, 3],
-    ['Schop', 'Bebidas', 4500, 1], ['Copa de vino', 'Bebidas', 5500, 1], ['Bebida / agua', 'Bebidas', 2500, 1],
-    ['Brownie con helado', 'Postres', 6500, 5], ['Cheesecake', 'Postres', 5900, 3],
   ].map(a => prod(...a));
   t.staff = ['Mesero 1', 'Mesero 2', 'Bartender'].map(nombre => ({ id: uid(), nombre }));
   return t;
@@ -2103,7 +2103,8 @@ function aplicarRol() {
   $$('.nv').forEach(b => b.hidden = !vis.includes(b.dataset.v));
   const admin = esAdmin();
   $$('[data-act="modo"][data-m="edit"]').forEach(b => b.hidden = !admin);
-  ['#sim-btn', '#sim-speed', '[data-act="simJump"]'].forEach(s => { const e = $(s); if (e) e.hidden = !admin; });
+  ['#sim-btn', '#sim-speed', '[data-act="simJump"]'].forEach(s => { const e = $(s); if (e) e.hidden = NUBE || !admin; });
+  if (NUBE) { SIM.on = false; if (Clock.speed !== 1 || Math.abs(Clock.now() - Date.now()) > 5000) { Clock.set(Date.now()); Clock.setSpeed(1); } }
   const rp = $('#rol-pill'); rp.hidden = !NUBE; rp.textContent = ROLES[Nube.rol] || '';
   if (!admin && G.modo === 'edit') G.modo = 'op';
 }
