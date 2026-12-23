@@ -11,9 +11,10 @@ const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascr
 
 export function iniciarServidor(puerto = 0) {
   const srv = http.createServer(async (req, res) => {
-    const ruta = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^(\.\.[/\\])+/, '');
+    let ruta = normalize(decodeURIComponent(new URL(req.url, 'http://x').pathname)).replace(/^(\.\.[/\\])+/, '');
+    if (ruta.endsWith('/')) ruta += 'index.html';          // como GitHub Pages
     try {
-      const cuerpo = await readFile(join(RAIZ, ruta === '/' ? 'index.html' : ruta));
+      const cuerpo = await readFile(join(RAIZ, ruta));
       res.writeHead(200, { 'Content-Type': TIPOS[extname(ruta)] || 'application/octet-stream', 'Service-Worker-Allowed': '/', 'Cache-Control': 'no-cache' });
       res.end(cuerpo);
     } catch { res.writeHead(404); res.end('no encontrado'); }

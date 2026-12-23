@@ -84,3 +84,22 @@ test('otro usuario en el mismo equipo no ve el respaldo anterior', async () => {
     assert.doesNotMatch(await p.locator('#splash-in').innerText(), /Local A/);
   } finally { await cerrar(); }
 });
+
+test('un cambio hecho mientras se recargan los datos al volver la red no se pierde', async () => {
+  const { page: p, ctx, errores, cerrar } = await abrirApp({ nube: true });
+  try {
+    await registrarYCrearLocal(p); await esperarSync(p);
+    await sinRed(ctx, p);
+    await sentarYPedir(p, 'Antes', { cuenta: false }); await p.waitForTimeout(1000);
+    await p.evaluate(() => sessionStorage.setItem('MOCK_SELECT_DELAY', '2000'));
+    await conRed(ctx, p); await p.waitForTimeout(600);           // ya subió "Antes" y está descargando los datos
+    await p.evaluate(() => { const d = SMR.S().sedes[SMR.S().sede], m = d.mesas.filter(x => x.forma !== 'barra').at(-1);
+      SMR.A.sentar(d, SMR.ACT(), { mesa: m, pax: 2, nombre: 'Durante', origen: 'directo' }, SMR.Clock.now()); SMR.changed(); });
+    await p.waitForTimeout(3000); await p.evaluate(() => sessionStorage.removeItem('MOCK_SELECT_DELAY')); await esperarSync(p);
+    const local = await p.evaluate(() => SMR.S().sedes[SMR.S().sede].visitas.map(v => v.nombre).sort());
+    assert.deepEqual(local, ['Antes', 'Durante'], 'el equipo conserva el cambio');
+    await p.waitForTimeout(1500);
+    assert.deepEqual((await db(p)).visitas.map(r => r.data.nombre).sort(), ['Antes', 'Durante'], 'y lo sube a la nube');
+    assert.deepEqual(errores, []);
+  } finally { await cerrar(); }
+});

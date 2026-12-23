@@ -2235,13 +2235,24 @@ const Nube = {
   },
   async reconectar() { if (!this.local || !S.sede) return; this.estuvoSinRed = true; await this.enviar(); },
   // Después de volver la red y subir lo pendiente, trae lo que otros equipos hicieron mientras tanto.
+  // Mezcla fila por fila con remoto() (igual que el tiempo real) en vez de reemplazar el estado:
+  // así no se pierde lo que se haga en este equipo mientras se descargan los datos.
   async refrescar() {
-    const id = this.local.id, zona = D().zonaActual;
-    await this.cargarLocal(id);
-    if (D().zonas.some(z => z.id === zona)) D().zonaActual = zona;
-    rebuildAct(); G.zonaBuilt = null; $$('.view').forEach(v => delete v.dataset.built); irVista(VISTA); changed(true);
+    const id = this.local.id, tablas = ['zonas', 'mesas', 'productos', 'personal', 'reservas', 'espera', 'visitas', 'pedidos', 'cajas'];
+    const [filas, loc] = await Promise.all([Promise.all(tablas.map(t => this.traer(t, id))), this.sb.from('locales').select('*').eq('id', id)]);
+    if (loc.error) throw loc.error;
+    if (!this.local || this.local.id !== id) return;
+    const vistas = new Set();
+    tablas.forEach((t, n) => { for (const r of filas[n]) { vistas.add(t + ':' + r.id); this.remoto(t, { eventType: 'UPDATE', new: r }); } });
+    for (const k of [...this.snap.keys()]) {
+      const i = k.indexOf(':'), t = k.slice(0, i);
+      if (!vistas.has(k) && !(t === 'cajas' && this.sinCajas)) this.remoto(t, { eventType: 'DELETE', old: { id: k.slice(i + 1), local_id: id } });
+    }
+    if (loc.data?.[0]) this.remoto('locales', { new: loc.data[0] });
+    if (this.desdeRespaldo) { this.desdeRespaldo = false; this.suscribir(id); }
     this.respaldar(true); toast('Conexión recuperada · todo sincronizado');
   },
+
   salirLocal() {
     if (this.pendiente()) this.enviar();
     if (this.canal) { this.sb.removeChannel(this.canal); this.canal = null; }

@@ -26,7 +26,12 @@
     insert(rows) { this.op = 'insert'; this.rows = [].concat(rows); return this; }
     update(v) { this.op = 'update'; this.val = v; return this; }
     delete() { this.op = 'delete'; return this; }
-    then(res, rej) { try { res(this.run()); } catch (e) { rej(e); } }
+    then(res, rej) {
+      // Red lenta simulada para lecturas: sessionStorage.MOCK_SELECT_DELAY = milisegundos.
+      const ms = this.op === 'select' ? +(sessionStorage.getItem('MOCK_SELECT_DELAY') || 0) : 0;
+      const go = () => { try { res(this.run()); } catch (e) { rej(e); } };
+      ms ? setTimeout(go, ms) : go();
+    }
     run() {
       if (sinRed()) return errRed();
       recargar(); const t = T(this.t); window.__mockCalls.push(this.op + ':' + this.t);

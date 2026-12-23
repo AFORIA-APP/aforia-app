@@ -40,3 +40,16 @@ test('con conexión, una versión nueva se descarga en la siguiente carga', asyn
     assert.match(cuerpo, /version-nueva/);
   } finally { await cerrar(); }
 });
+
+test('sin internet también abre desde la dirección raíz del sitio', async () => {
+  const { page: p, ctx, url, cerrar } = await abrirApp({ ruta: '' });
+  try {
+    await p.waitForURL(/SMR\.html/);
+    await p.evaluate(() => Promise.race([navigator.serviceWorker?.ready, new Promise(r => setTimeout(r, 4000))]));
+    await p.goto(`${url}/`); await p.waitForURL(/SMR\.html/); await p.waitForTimeout(500);
+    await ctx.setOffline(true);
+    await p.goto(`${url}/`).catch(() => {}); await p.waitForTimeout(1500);
+    assert.match(p.url(), /SMR\.html/);
+    assert.equal(await p.locator('[data-s="piso21"]').count(), 1, 'muestra la app');
+  } finally { await cerrar(); }
+});
