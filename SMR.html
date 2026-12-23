@@ -78,6 +78,8 @@ input,select,textarea{font:inherit;color:inherit}
 .cl-nota{width:100%;font-size:12px!important;padding:5px 8px!important;margin:-2px 0 8px}
 .est{font-size:10px;font-weight:700;border-radius:99px;padding:1px 6px;margin-left:4px;background:#ffedd5;color:#9a3412}
 .est-barra{background:#ede9fe;color:#5b21b6}
+.pg{display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px dashed var(--line, #e2e8f0)}.pg span{flex:1}
+.pg-nuevo{background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px;margin:8px 0}
 .nv .bd:empty{display:none}
 .nav-foot{padding:18px 20px;border-top:1px solid #ffffff12;background:#00000030}
 .nav-foot small{color:#ffffff80;font-size:11px;text-transform:uppercase;letter-spacing:.08em;display:block}
@@ -304,6 +306,7 @@ svg.chart .hit:hover{fill:#0f172a08}
       <button class="nv" data-act="view" data-v="espera"><span class="ic">⏳</span><span>Lista de espera</span><span class="bd" id="bd-espera"></span></button>
       <button class="nv" data-act="view" data-v="cocina"><span class="ic">🍳</span><span>Cocina</span><span class="bd" id="bd-cocina"></span></button>
       <button class="nv" data-act="view" data-v="barra"><span class="ic">🍸</span><span>Barra</span><span class="bd" id="bd-barra"></span></button>
+      <button class="nv" data-act="view" data-v="caja"><span class="ic">💵</span><span>Caja</span><span class="bd" id="bd-caja"></span></button>
       <button class="nv" data-act="view" data-v="analitica"><span class="ic">📊</span><span>Analítica</span></button>
       <button class="nv" data-act="view" data-v="config"><span class="ic">⚙️</span><span>Configuración</span></button>
     </nav>
@@ -344,6 +347,7 @@ svg.chart .hit:hover{fill:#0f172a08}
       <section class="view" id="v-espera"></section>
       <section class="view" id="v-cocina"></section>
       <section class="view" id="v-barra"></section>
+      <section class="view" id="v-caja"></section>
       <section class="view" id="v-analitica"></section>
       <section class="view" id="v-config"></section>
     </div>
@@ -441,7 +445,7 @@ const nomMesa = m => (esBarra(m) ? 'Barra ' : 'Mesa ') + m.nro;
 const mesaN = (zonaId, nro, forma, cap, x, z, rot = 0) => ({ id: uid(), zonaId, nro, forma, cap, x, z, rot });
 
 function sedeBase() {
-  return { zonas: [], mesas: [], carta: [], staff: [], reservas: [], espera: [], visitas: [], zonaActual: null, simDia: null,
+  return { zonas: [], mesas: [], carta: [], staff: [], reservas: [], espera: [], visitas: [], cajas: [], zonaActual: null, simDia: null,
     config: { servicios: [{ ini: '12:30', fin: '16:30' }, { ini: '19:30', fin: '23:45' }],
       umbrales: { sinPedido: 10, cocinaExtra: 5, servir: 3, cuenta: 8, limpieza: 8 } } };
 }
@@ -581,8 +585,8 @@ function emitirBoleta(d, v, now) {
   if (v.boleta) return v.boleta;
   const c = cfgBoleta(d), total = v.total ?? totalVisita(v), neto = Math.round(total / (1 + IVA));
   const agrup = {}; for (const p of v.pedidos) for (const i of p.items) { const k = i.nom + '|' + i.pre; (agrup[k] ||= { nom: i.nom, pre: i.pre, q: 0 }).q += i.q; }
-  c.folio = (c.folio || 0) + 1;
-  return v.boleta = { folio: c.folio, tipo: 39, ts: now, items: Object.values(agrup), neto, iva: total - neto, total, propina: v.propina || 0, metodo: v.metodo, modo: c.modo || 'prueba' };
+  const folio = Math.max(c.folio || 0, ...d.visitas.map(x => x.boleta?.folio || 0)) + 1;
+  return v.boleta = { folio, tipo: 39, ts: now, items: Object.values(agrup), neto, iva: total - neto, total, propina: v.propina || 0, metodo: v.metodo, modo: c.modo || 'prueba' };
 }
 function textoBoleta(d, v) {
   const b = v.boleta, c = cfgBoleta(d), nom = c.razon || SEDES[S.sede]?.nombre || 'Local';
@@ -703,10 +707,12 @@ const A = {
   listo(p, now) { if (!p.listo) p.listo = now; },
   entregar(p, now) { if (!p.listo) p.listo = now; if (!p.entregado) p.entregado = now; },
   cuenta(v, now) { if (!v.t.cuenta) v.t.cuenta = now; },
-  cobrar(v, metodo, propinaPct, now) {
+  cobrar(v, metodo, propinaPct, now, pagos) {
     v.pedidos.forEach(p => A.entregar(p, now));
     if (!v.t.cuenta) v.t.cuenta = now;
-    v.t.pago = now; v.total = totalVisita(v); v.propina = Math.round(v.total * (+propinaPct || 0) / 100); v.metodo = metodo;
+    v.t.pago = now; v.total = totalVisita(v); v.propina = Math.round(v.total * (+propinaPct || 0) / 100);
+    v.pagos = pagos?.length ? pagos : [{ metodo, monto: v.total + v.propina }];
+    const ms = [...new Set(v.pagos.map(x => x.metodo))]; v.metodo = ms.length > 1 ? 'Mixto' : ms[0];
   },
   liberar(v, now) { if (!v.t.pago) return; v.t.liberada = now; },
   limpiar(act, v, now) { if (!v.t.liberada) v.t.liberada = now; v.t.limpia = now; v.estado = 'cerrada'; act.delete(v.mesaId); delete v._s; },
@@ -1128,9 +1134,27 @@ function tipMesa(id) {
    ===================================================================== */
 let VISTA = 'sala', SEL = null, EDIT_SEL = null, DR_SIG = '';
 let CART = { mesa: null, items: {}, notas: {}, cat: 'Bebidas', q: '' };
+let PAGO = { v: null, pct: 10, pagos: [] };
+const esTarjeta = m => m === 'Débito' || m === 'Crédito';
+function cuentaPago(v) { const consumo = totalVisita(v), propina = Math.round(consumo * PAGO.pct / 100), total = consumo + propina, pagado = sum(PAGO.pagos.map(x => x.monto)); return { consumo, propina, total, pagado, falta: Math.max(0, total - pagado) }; }
+function renderPago(v) {
+  const c = cuentaPago(v), el = $('#dr-pago'); if (!el) return;
+  el.innerHTML = `<div class="tot"><span>Consumo</span><b>${money(c.consumo)}</b></div>
+    <div class="row"><select class="in" style="flex:1" data-chg="pagoPct">${[[10, 'Propina 10%'], [0, 'Sin propina'], [15, 'Propina 15%']].map(([k, l]) => `<option value="${k}" ${k === PAGO.pct ? 'selected' : ''}>${l} ${k ? '· ' + money(Math.round(c.consumo * k / 100)) : ''}</option>`).join('')}</select></div>
+    <div class="tot" style="margin-top:4px"><span>Total a pagar</span><b>${money(c.total)}</b></div>
+    ${PAGO.pagos.map((x, i) => `<div class="pg"><span>${esc(x.metodo)}${x.auth ? ` · op. ${esc(x.auth)}` : ''}</span><b class="mono">${money(x.monto)}</b><button class="btn sm" data-act="pagoQuitar" data-i="${i}" aria-label="Quitar pago">✕</button></div>`).join('')}
+    ${c.falta > 0 ? `<div class="pg-nuevo">
+      <div class="row"><select class="in" id="pg-metodo" style="flex:1" data-chg="pagoMetodo">${METODOS.map(x => `<option ${x === (PAGO.metodo || METODOS[0]) ? 'selected' : ''}>${x}</option>`).join('')}</select>
+        <input class="in mono" id="pg-monto" type="number" min="1" style="width:120px" value="${c.falta}" aria-label="Monto"></div>
+      ${esTarjeta(PAGO.metodo || METODOS[0]) ? '<input class="in" id="pg-auth" style="width:100%;margin-top:6px" placeholder="N° de operación del equipo de tarjeta (opcional)" maxlength="20">' : ''}
+      <div class="row" style="margin-top:6px"><button class="btn" style="flex:1" data-act="pagoAgregar">＋ Agregar pago</button>
+        ${[2, 3, 4].map(n => `<button class="btn sm" data-act="pagoDividir" data-n="${n}" title="Dividir en ${n} partes iguales">÷${n}</button>`).join('')}</div>
+      <p class="muted" style="font-size:12px;margin:6px 0 0">${PAGO.pagos.length ? `Falta ${money(c.falta)}.` : 'Para pagar con un solo medio, presiona Cobrar. Para dividir la cuenta o mezclar medios, agrega pagos.'}</p></div>` : ''}
+    <button class="btn ok" data-act="cobrar" ${PAGO.pagos.length && c.falta > 0 ? 'disabled' : ''}>💳 ${PAGO.pagos.length ? 'Finalizar cobro' : 'Cobrar'} ${money(c.total)}</button>`;
+}
 let AN = { r: '30', desde: null, hasta: null };
 let RES_FECHA = null;
-const TITULOS = { sala: 'Sala 3D', reservas: 'Reservas', espera: 'Lista de espera', cocina: 'Cocina · Pedidos', barra: 'Barra · Tragos y bebidas', analitica: 'Analítica', config: 'Configuración' };
+const TITULOS = { sala: 'Sala 3D', reservas: 'Reservas', espera: 'Lista de espera', cocina: 'Cocina · Pedidos', barra: 'Barra · Tragos y bebidas', caja: 'Caja · Turnos y cierre', analitica: 'Analítica', config: 'Configuración' };
 
 const TIP = $('#tip');
 function showTip(txt, ev) { TIP.textContent = txt; TIP.style.display = 'block'; posTip(ev); }
@@ -1178,7 +1202,7 @@ function refrescarSidebar() {
   $('#venta-hoy').textContent = money(venta); $('#cub-hoy').textContent = pax + ' cubiertos hoy';
   $('#bd-espera').textContent = d.espera.filter(e => e.estado === 'esperando').length || '';
   const pend = { cocina: 0, barra: 0 }; for (const v of ACT.values()) for (const p of v.pedidos) if (!p.entregado) pend[estPed(p)]++;
-  $('#bd-cocina').textContent = pend.cocina || ''; $('#bd-barra').textContent = pend.barra || '';
+  $('#bd-cocina').textContent = pend.cocina || ''; $('#bd-barra').textContent = pend.barra || ''; $('#bd-caja').textContent = (D().cajas || []).some(c => !c.cierre) ? 'abierta' : '';
   $('#bd-reservas').textContent = resPorFecha(d, f).filter(pendRes).length || '';
   $('#bd-sala').textContent = ACT.size ? ACT.size + '/' + d.mesas.length : '';
 }
@@ -1278,14 +1302,11 @@ function renderDrawer(force) {
     body += `<div class="box"><h4>Línea de tiempo</h4><ul class="tl">${evs.map((x, i) => `<li><time>${hhmm(x[1])}</time>${x[0]}<em>${i ? '+' + dur(x[1] - evs[i - 1][1]) : ''}</em></li>`).join('')}</ul></div>`;
     body += `<button class="btn sm dng" data-act="anularVisita" data-id="${v.id}">Anular visita (error de registro)</button>`;
     if (!v.t.cuenta && !v.t.pago) foot = `<div class="row"><button class="btn" style="flex:1" data-act="pedirCuenta" ${v.pedidos.length ? '' : 'disabled'}>🧾 Pedir cuenta</button></div>`;
-    else if (!v.t.pago) foot = `<div class="tot"><span>Total</span><b>${money(totalVisita(v))}</b></div><div class="row">
-      <select class="in" id="dr-metodo" style="flex:1">${METODOS.map(x => `<option>${x}</option>`).join('')}</select>
-      <select class="in" id="dr-propina"><option value="10">Propina 10%</option><option value="0">Sin propina</option><option value="15">Propina 15%</option></select></div>
-      <button class="btn ok" data-act="cobrar">💳 Cobrar ${money(totalVisita(v))}</button>`;
+    else if (!v.t.pago) { if (PAGO.v !== v.id) PAGO = { v: v.id, pct: 10, pagos: [] }; foot = '<div id="dr-pago"></div>'; }
     else if (!v.t.liberada) foot = `<div class="muted" style="font-size:12px">Pagado ${money(v.total)} + propina ${money(v.propina)} · ${v.metodo}</div><button class="btn" data-act="verBoleta">🧾 ${v.boleta ? `Boleta N° ${v.boleta.folio}` : 'Emitir boleta'}${v.boleta?.enviada ? ' · enviada' : ''}</button><button class="btn pri" data-act="liberar">🚶 Clientes se retiraron</button>`;
     else foot = `<button class="btn ok" data-act="limpiar">✨ Mesa limpia y lista</button>`;
   }
-  $('#dr-body').innerHTML = body; $('#dr-foot').innerHTML = foot;
+  $('#dr-body').innerHTML = body; $('#dr-foot').innerHTML = foot; if ($('#dr-pago')) renderPago(v);
   const cartOn = v && !v.t.cuenta && !v.t.pago;
   $('#dr-cart').hidden = !cartOn; if (cartOn) renderCart();
   tickTimers();
@@ -1425,6 +1446,50 @@ function renderEspera(full) {
     return `<tr><td>${esc(e.nombre)}</td><td class="n">${e.pax}</td><td class="mono">${hhmm(e.llegada)}</td><td>${e.estado === 'sentado' ? '✅ Sentado' + (mesaById(d, d.visitas.find(v => v.id === e.visitaId)?.mesaId) ? ' M' + mesaById(d, d.visitas.find(v => v.id === e.visitaId).mesaId).nro : '') : '🚶 Abandonó'}</td>
       <td class="n">${Math.round(real)} min</td><td class="n">${e.cotizado} min</td><td class="n ${real - e.cotizado > 5 ? 'late' : ''}">${real - e.cotizado > 0 ? '+' : ''}${Math.round(real - e.cotizado)} min</td></tr>`;
   }).join('')}</tbody></table>` : '<div class="empty">Sin historial hoy.</div>';
+}
+
+/* ---------------- CAJA: turnos y cierre ---------------- */
+const cajaAbierta = d => (d.cajas ||= []).find(c => !c.cierre);
+const quienSoy = () => NUBE ? (Nube.user?.email || 'usuario') : 'Este equipo';
+function pagosDeVisita(v) { return v.pagos?.length ? v.pagos : (v.t.pago ? [{ metodo: v.metodo || 'Efectivo', monto: (v.total || 0) + (v.propina || 0) }] : []); }
+function resumenCaja(d, c, hasta) {
+  const V = d.visitas.filter(v => !v.demo && v.t.pago && v.t.pago >= c.apertura && v.t.pago <= hasta);
+  const porMedio = Object.fromEntries(METODOS.map(m => [m, 0])); let vuelto = 0;
+  for (const v of V) for (const pg of pagosDeVisita(v)) { porMedio[pg.metodo] = (porMedio[pg.metodo] || 0) + pg.monto; vuelto += pg.vuelto || 0; }
+  porMedio.Efectivo -= vuelto;
+  const egresos = sum((c.movs || []).map(x => x.monto));
+  return { V, porMedio, ventas: sum(V.map(v => v.total || 0)), propinas: sum(V.map(v => v.propina || 0)), boletas: V.filter(v => v.boleta).length,
+    egresos, esperado: (c.fondo || 0) + porMedio.Efectivo - egresos };
+}
+function renderCaja() {
+  const d = D(), now = Clock.now(), c = cajaAbierta(d);
+  const hist = (d.cajas || []).filter(x => x.cierre).sort((a, b) => b.apertura - a.apertura);
+  let h = '';
+  if (!c) h += `<div class="card" style="max-width:520px"><h3>Abrir caja</h3><p class="sub">Registra el efectivo con que parte el turno. Desde ese momento, cada cobro suma a esta caja.</p>
+    <div class="form"><label class="f">Fondo inicial en efectivo<input class="in mono" id="cj-fondo" type="number" min="0" value="0"></label></div>
+    <button class="btn pri" style="margin-top:10px" data-act="cajaAbrir">💵 Abrir caja</button></div>`;
+  else { const r = resumenCaja(d, c, now);
+    h += `<div class="kpis" style="margin-bottom:16px">
+      <div class="kpi"><small>Ventas del turno</small><b>${money(r.ventas)}</b><span>${r.V.length} cuentas · ${r.boletas} boletas</span></div>
+      <div class="kpi"><small>Propinas</small><b>${money(r.propinas)}</b><span>para el equipo</span></div>
+      <div class="kpi"><small>Efectivo esperado</small><b>${money(r.esperado)}</b><span>fondo ${money(c.fondo)} + efectivo − retiros</span></div>
+      <div class="kpi"><small>Caja abierta</small><b data-since="${c.apertura}"></b><span>desde ${hhmm(c.apertura)} · ${esc(c.abiertaPor || '')}</span></div></div>
+    <div class="grid g2">
+      <div class="card"><h3>Por medio de pago</h3><table class="t"><tbody>${Object.entries(r.porMedio).map(([m, x]) => `<tr><td>${esc(m)}</td><td class="n mono">${money(x)}</td></tr>`).join('')}
+        <tr><td><b>Total cobrado</b></td><td class="n mono"><b>${money(sum(Object.values(r.porMedio)))}</b></td></tr></tbody></table>
+        <p class="muted" style="font-size:12px;margin-top:8px">Incluye propinas. El efectivo ya descuenta el vuelto entregado.</p></div>
+      <div class="card"><h3>Retiros de efectivo</h3><p class="sub">Pagos a proveedores, depósitos o retiros durante el turno.</p>
+        ${(c.movs || []).map(x => `<div class="row" style="justify-content:space-between;margin-bottom:4px"><span>${hhmm(x.ts)} · ${esc(x.motivo)}</span><b class="mono">${money(x.monto)}</b></div>`).join('') || '<p class="muted" style="font-size:12px">Sin retiros.</p>'}
+        <div class="row" style="margin-top:8px"><input class="in mono" id="cj-ret-monto" type="number" min="1" placeholder="Monto" style="width:110px"><input class="in" id="cj-ret-motivo" placeholder="Motivo" style="flex:1"><button class="btn" data-act="cajaRetiro">Registrar</button></div></div>
+      <div class="card span2"><h3>Cerrar caja</h3><p class="sub">Cuenta el efectivo del cajón e ingrésalo. El sistema calcula la diferencia con lo esperado.</p>
+        <div class="row"><label class="f" style="flex:0 0 240px">Efectivo contado<input class="in mono" id="cj-contado" type="number" min="0" placeholder="${r.esperado}"></label>
+        <label class="f" style="flex:1">Comentario (opcional)<input class="in" id="cj-nota" placeholder="Ej.: billete roto, faltó vuelto…"></label></div>
+        <button class="btn ok" style="margin-top:10px" data-act="cajaCerrar">🔒 Cerrar caja</button></div></div>`; }
+  h += `<div class="card" style="margin-top:16px"><div class="row" style="justify-content:space-between"><h3>Cierres anteriores</h3>${hist.length ? '<button class="btn sm" data-act="cajaCSV">⬇ Cierres CSV</button>' : ''}</div>
+    ${hist.length ? `<table class="t"><thead><tr><th>Apertura</th><th>Cierre</th><th>Responsable</th><th class="n">Ventas</th><th class="n">Propinas</th><th class="n">Esperado</th><th class="n">Contado</th><th class="n">Diferencia</th></tr></thead><tbody>
+      ${hist.slice(0, 30).map(x => `<tr><td>${fts(x.apertura)}</td><td>${fts(x.cierre)}</td><td>${esc(x.cerradaPor || x.abiertaPor || '')}</td><td class="n mono">${money(x.res.ventas)}</td><td class="n mono">${money(x.res.propinas)}</td><td class="n mono">${money(x.res.esperado)}</td><td class="n mono">${money(x.contado)}</td>
+        <td class="n mono" style="color:${x.contado - x.res.esperado ? '#b91c1c' : '#15803d'}">${x.contado - x.res.esperado > 0 ? '+' : ''}${money(x.contado - x.res.esperado)} ${x.contado === x.res.esperado ? '· cuadra' : x.contado > x.res.esperado ? '· sobra' : '· falta'}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">Todavía no hay cierres.</p>'}</div>`;
+  $('#v-caja').innerHTML = h;
 }
 
 /* ---------------- COCINA (KDS) ---------------- */
@@ -1671,7 +1736,7 @@ function renderConfig() {
     <div class="card span2"><h3>Boleta electrónica</h3><p class="sub">Cada cobro emite una boleta digital que se envía al cliente por correo o WhatsApp, sin imprimir. <b>Modo prueba:</b> las boletas no tienen validez tributaria hasta conectar un proveedor autorizado por el SII, lo que requiere inicio de actividades.</p>
       <div class="form">${[['rut', 'RUT del emisor', '76.123.456-7'], ['razon', 'Razón social', 'Mi Local SpA'], ['giro', 'Giro', 'Restaurante y bar'], ['dir', 'Dirección', 'Av. Arturo Prat 1234'], ['comuna', 'Comuna', 'Iquique']].map(([k, l, ph]) => `<label class="f">${l}<input class="in" value="${esc(cfgBoleta(d)[k] || '')}" placeholder="${ph}" data-chg="bolProp" data-k="${k}"></label>`).join('')}
       <label class="f">Modo<select class="in" disabled><option>Prueba (sin validez tributaria)</option></select></label></div>
-      <p class="muted" style="font-size:12px;margin-top:8px">Boletas emitidas en este local: ${cfgBoleta(d).folio || 0}. Las descargas en Analítica → “Boletas CSV”.</p></div>
+      <p class="muted" style="font-size:12px;margin-top:8px">Boletas emitidas en este local: ${d.visitas.filter(v => v.boleta).length}. Las descargas en Analítica → “Boletas CSV”.</p></div>
     <div class="card span2"><h3>Datos</h3><p class="sub">${NUBE ? 'Los datos se guardan en la nube y se sincronizan en tiempo real con todos los equipos del local.' : `Todo se guarda en este navegador (localStorage · ${(bytes / 1024 / 1024).toFixed(2).replace('.', ',')} MB usados). Exporta un respaldo para moverlo a otro equipo.`}</p>
       <div class="row">
         ${NUBE ? (d.visitas.some(v => v.demo) ? '<button class="btn" data-act="borrarDemo">Borrar datos de prueba</button>' : '') : `<button class="btn pri" data-act="genDemo" data-n="30">Generar 30 días de historial demo</button>
@@ -1692,6 +1757,7 @@ const RENDER = {
   espera: full => renderEspera(full),
   cocina: () => renderCocina('cocina'),
   barra: () => renderCocina('barra'),
+  caja: full => renderCaja(full),
   analitica: full => { if (full) renderAnalitica(); },
   config: full => { if (full) renderConfig(); },
 };
@@ -1777,7 +1843,32 @@ const UI = {
   pedListo(el) { const v = ctxVisita(el.dataset.v), p = v?.pedidos.find(p => p.id === el.dataset.p); if (p) { A.listo(p, Clock.now()); changed(); } },
   pedEntregar(el) { const v = ctxVisita(el.dataset.v), p = v?.pedidos.find(p => p.id === el.dataset.p); if (p) { A.entregar(p, Clock.now()); changed(); } },
   pedirCuenta() { const v = ACT.get(SEL); if (v) { A.cuenta(v, Clock.now()); changed(); renderDrawer(true); } },
-  cobrar() { const v = ACT.get(SEL); if (v) { const now = Clock.now(); A.cobrar(v, $('#dr-metodo').value, $('#dr-propina').value, now); emitirBoleta(D(), v, now); changed(); renderDrawer(true); verBoleta(v); } },
+  cobrar() { const v = ACT.get(SEL); if (!v) return; const now = Clock.now(), c = cuentaPago(v);
+    let pagos = PAGO.pagos.map(x => ({ ...x, ts: now }));
+    if (!pagos.length) { const metodo = $('#pg-metodo')?.value || METODOS[0], auth = $('#pg-auth')?.value.trim(); pagos = [{ metodo, monto: c.total, ts: now, ...(auth ? { auth } : {}) }]; }
+    else if (c.falta > 0) { toast(`Falta ${money(c.falta)} por pagar`); return; }
+    const vuelto = Math.max(0, sum(pagos.map(x => x.monto)) - c.total); if (vuelto) pagos[pagos.length - 1].vuelto = vuelto;
+    A.cobrar(v, null, PAGO.pct, now, pagos); emitirBoleta(D(), v, now); PAGO = { v: null, pct: 10, pagos: [] }; changed(); renderDrawer(true); verBoleta(v);
+    if (vuelto) toast(`Vuelto: ${money(vuelto)}`); },
+  cajaAbrir() { const d = D(); if (cajaAbierta(d)) return; d.cajas.push({ id: uid(), apertura: Clock.now(), fondo: Math.max(0, Math.round(+$('#cj-fondo').value || 0)), abiertaPor: quienSoy(), movs: [] }); changed(); renderCaja(); toast('Caja abierta'); },
+  cajaRetiro() { const c = cajaAbierta(D()); if (!c) return; const monto = Math.round(+$('#cj-ret-monto').value), motivo = $('#cj-ret-motivo').value.trim() || 'Retiro'; if (!(monto > 0)) { toast('Ingresa un monto'); return; }
+    (c.movs ||= []).push({ ts: Clock.now(), monto, motivo }); changed(); renderCaja(); },
+  cajaCerrar() { const d = D(), c = cajaAbierta(d); if (!c) return; const v = $('#cj-contado').value; if (v === '') { toast('Ingresa el efectivo contado'); return; }
+    const now = Clock.now(), r = resumenCaja(d, c, now);
+    Object.assign(c, { cierre: now, contado: Math.round(+v), nota: $('#cj-nota').value.trim(), cerradaPor: quienSoy(), res: { ventas: r.ventas, propinas: r.propinas, esperado: r.esperado, porMedio: r.porMedio, cuentas: r.V.length, boletas: r.boletas, egresos: r.egresos } });
+    changed(); renderCaja(); const dif = c.contado - r.esperado; toast(dif ? `Caja cerrada · ${dif > 0 ? 'sobran' : 'faltan'} ${money(Math.abs(dif))}` : 'Caja cerrada · cuadra perfecto'); },
+  cajaCSV() { const d = D(), sede = SEDES[S.sede]?.nombre || ''; const rows = [['caja_id', 'sede', 'apertura', 'cierre', 'abrio', 'cerro', 'fondo', ...METODOS.map(m => 'cobrado_' + m.toLowerCase()), 'ventas', 'propinas', 'retiros', 'esperado', 'contado', 'diferencia', 'cuentas', 'boletas', 'nota'],
+    ...(d.cajas || []).filter(x => x.cierre).sort((a, b) => a.apertura - b.apertura).map(x => [x.id, sede, fts(x.apertura), fts(x.cierre), x.abiertaPor, x.cerradaPor, x.fondo, ...METODOS.map(m => x.res.porMedio?.[m] || 0), x.res.ventas, x.res.propinas, x.res.egresos, x.res.esperado, x.contado, x.contado - x.res.esperado, x.res.cuentas, x.res.boletas, x.nota || ''])];
+    descargar(`aforia_cierres_caja_${dkey(Date.now())}.csv`, csv(rows)); },
+  pagoPct(el) { PAGO.pct = +el.value; const v = ACT.get(SEL); if (v) renderPago(v); },
+  pagoMetodo(el) { PAGO.metodo = el.value; const v = ACT.get(SEL), m = $('#pg-monto')?.value; if (v) { renderPago(v); if (m) $('#pg-monto').value = m; } },
+  pagoAgregar() { const v = ACT.get(SEL); if (!v) return; const monto = Math.round(+$('#pg-monto').value); if (!(monto > 0)) { toast('Ingresa un monto'); return; }
+    const metodo = $('#pg-metodo').value, auth = $('#pg-auth')?.value.trim(), c = cuentaPago(v);
+    if (metodo !== 'Efectivo' && monto > c.falta) { toast('Solo el efectivo puede superar lo que falta (para dar vuelto)'); return; }
+    PAGO.pagos.push({ metodo, monto, ...(auth ? { auth } : {}) }); renderPago(v); },
+  pagoQuitar(el) { PAGO.pagos.splice(+el.dataset.i, 1); const v = ACT.get(SEL); if (v) renderPago(v); },
+  pagoDividir(el) { const v = ACT.get(SEL); if (!v) return; const c = cuentaPago(v), n = +el.dataset.n, parte = Math.ceil(c.total / n);
+    $('#pg-monto').value = Math.min(parte, c.falta); toast(`${n} partes de ${money(parte)}`); },
   verBoleta() { const v = ACT.get(SEL); if (v) { if (!v.boleta) { emitirBoleta(D(), v, v.t.pago || Clock.now()); changed(); } verBoleta(v); } },
   bolCerrar() { $('#boleta-ov').hidden = true; },
   bolEnviar(el) { const d = D(), v = d.visitas.find(x => x.id === el.dataset.v); if (!v?.boleta) return; const dest = $('#bol-dest').value.trim(), txt = textoBoleta(d, v);
@@ -1846,9 +1937,9 @@ const UI = {
    NUBE (Supabase): acceso, roles, carga y sincronización en tiempo real
    ===================================================================== */
 const ROLES = { dueno: 'Dueño', admin: 'Administrador', cajero: 'Cajero', anfitrion: 'Anfitrión', mesero: 'Mesero', cocina: 'Cocina / Barra' };
-const TODAS_VISTAS = ['sala', 'reservas', 'espera', 'cocina', 'barra', 'analitica', 'config'];
-const VISTAS_ROL = { dueno: TODAS_VISTAS, admin: TODAS_VISTAS, cajero: ['sala', 'reservas', 'espera', 'cocina', 'barra', 'analitica'], anfitrion: ['sala', 'reservas', 'espera'], mesero: ['sala', 'espera', 'cocina', 'barra'], cocina: ['cocina', 'barra'] };
-const COLECCIONES = [['zonas', 'zonas'], ['mesas', 'mesas'], ['carta', 'productos'], ['staff', 'personal'], ['reservas', 'reservas'], ['espera', 'espera'], ['visitas', 'visitas']];
+const TODAS_VISTAS = ['sala', 'reservas', 'espera', 'cocina', 'barra', 'caja', 'analitica', 'config'];
+const VISTAS_ROL = { dueno: TODAS_VISTAS, admin: TODAS_VISTAS, cajero: ['sala', 'reservas', 'espera', 'cocina', 'barra', 'caja', 'analitica'], anfitrion: ['sala', 'reservas', 'espera'], mesero: ['sala', 'espera', 'cocina', 'barra'], cocina: ['cocina', 'barra'] };
+const COLECCIONES = [['zonas', 'zonas'], ['mesas', 'mesas'], ['carta', 'productos'], ['staff', 'personal'], ['reservas', 'reservas'], ['espera', 'espera'], ['visitas', 'visitas'], ['cajas', 'cajas']];
 const TABLAS_CONFIG = ['zonas', 'mesas', 'productos', 'personal'];
 const COL_DE = Object.fromEntries(COLECCIONES.map(([c, t]) => [t, c]));
 const esAdmin = () => !NUBE || ['dueno', 'admin'].includes(Nube.rol);
@@ -1953,6 +2044,7 @@ const Nube = {
     const out = [];
     for (let a = 0; ; a += 1000) {
       const { data, error } = await this.sb.from(t).select('*').eq('local_id', localId).range(a, a + 999);
+      if (error && t === 'cajas') { this.sinCajas = true; console.warn('Falta la tabla "cajas": ejecuta supabase/migraciones/002_cajas.sql'); return []; }
       if (error) throw error;
       out.push(...data); if (data.length < 1000) break;
     }
@@ -1964,13 +2056,14 @@ const Nube = {
     this.local = loc; this.rol = mem.rol; this.negocio = mem.negocios; this.snap = new Map(); this.pendPed = new Map();
     const d = sedeBase();
     if (loc.config && Object.keys(loc.config).length) d.config = { ...d.config, ...loc.config };
-    const tablas = ['zonas', 'mesas', 'productos', 'personal', 'reservas', 'espera', 'visitas', 'pedidos'];
+    this.sinCajas = false;
+    const tablas = ['zonas', 'mesas', 'productos', 'personal', 'reservas', 'espera', 'visitas', 'pedidos', 'cajas'];
     const filas = await Promise.all(tablas.map(t => this.traer(t, id)));
     const R = Object.fromEntries(tablas.map((t, i) => [t, filas[i]]));
     for (const t of tablas) for (const r of R[t]) this.snap.set(t + ':' + r.id, canon(r.data));
     d.zonas = R.zonas.map(r => r.data); d.mesas = R.mesas.map(r => r.data);
     d.carta = R.productos.map(r => r.data); d.staff = R.personal.map(r => r.data);
-    d.reservas = R.reservas.map(r => r.data); d.espera = R.espera.map(r => r.data);
+    d.reservas = R.reservas.map(r => r.data); d.espera = R.espera.map(r => r.data); d.cajas = R.cajas.map(r => r.data);
     const porVisita = new Map();
     for (const p of R.pedidos) { let a = porVisita.get(p.visita_id); if (!a) porVisita.set(p.visita_id, a = []); a.push(p.data); }
     d.visitas = R.visitas.map(r => ({ ...r.data, pedidos: (porVisita.get(r.id) || []).sort((a, b) => a.ts - b.ts) })).sort((a, b) => a.t.sentado - b.t.sentado);
@@ -2022,7 +2115,8 @@ const Nube = {
         const k = t + ':' + id; vistos.add(k); const c = canon(data);
         if (this.snap.get(k) !== c) (up[t] ??= []).push({ fila: { local_id: L, id, data, ...extra }, c });
       };
-      for (const [col, t] of COLECCIONES) for (const it of d[col]) {
+      for (const [col, t] of COLECCIONES) for (const it of (d[col] || [])) {
+        if (t === 'cajas' && this.sinCajas) continue;
         if (t === 'visitas') { const { pedidos, ...v } = it; add('visitas', it.id, v); for (const p of pedidos) add('pedidos', p.id, p, { visita_id: it.id }); }
         else add(t, it.id, it);
       }
@@ -2065,7 +2159,7 @@ const Nube = {
   suscribir(id) {
     if (this.canal) this.sb.removeChannel(this.canal);
     const ch = this.sb.channel('local-' + id);
-    for (const t of ['locales', 'zonas', 'mesas', 'productos', 'personal', 'reservas', 'espera', 'visitas', 'pedidos'])
+    for (const t of ['locales', 'zonas', 'mesas', 'productos', 'personal', 'reservas', 'espera', 'visitas', 'pedidos', ...(this.sinCajas ? [] : ['cajas'])])
       ch.on('postgres_changes', { event: '*', schema: 'public', table: t, filter: t === 'locales' ? `id=eq.${id}` : `local_id=eq.${id}` }, p => this.remoto(t, p));
     ch.subscribe(st => {
       if (st === 'SUBSCRIBED') { if (!this.pendiente()) this.setEstado('ok'); }
