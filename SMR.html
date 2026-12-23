@@ -1567,7 +1567,10 @@ function renderCaja() {
   h += `<div class="card" style="margin-top:16px"><h3>Máquina de tarjetas de este equipo</h3><p class="sub">${esc(PROV_POS[pv])}${pv === 'manual' ? ' · el dueño puede conectar Transbank o Mercado Pago en Configuración.' : ''}</p>
     ${pv === 'transbank' ? `<div class="row"><label class="f" style="flex:1">Puerto de la máquina (vacío = buscar solo)<input class="in mono" value="${esc(eq.tbkPuerto || '')}" placeholder="COM3 o /dev/ttyACM0" data-chg="posEquipo" data-k="tbkPuerto"></label>
       <label class="f" style="flex:1">Dirección del Agente POS<input class="in mono" value="${esc(eq.tbkUrl || '')}" placeholder="https://localhost:8090" data-chg="posEquipo" data-k="tbkUrl"></label></div>` : ''}
-    ${pv !== 'manual' ? `<div class="row" style="margin-top:8px"><button class="btn" data-act="posProbar">${pv === 'mercadopago' ? 'Buscar máquinas' : 'Probar conexión'}</button><span id="pos-estado" class="muted">${pv === 'mercadopago' && eq.mpTerminal ? 'Máquina de este equipo: ' + esc(eq.mpTerminal.split('__')[1] || eq.mpTerminal) : ''}</span></div><div id="pos-terms"></div>` : ''}</div>`;
+    ${pv !== 'manual' ? `<div class="row" style="margin-top:8px"><button class="btn" data-act="posProbar">${pv === 'mercadopago' ? 'Buscar máquinas' : 'Probar conexión'}</button><span id="pos-estado" class="muted">${esc(Maquina.posMsg || (pv === 'mercadopago' && eq.mpTerminal ? 'Máquina de este equipo: ' + (eq.mpTerminal.split('__')[1] || eq.mpTerminal) : ''))}</span></div>
+      <div id="pos-terms">${(Maquina.terms || []).map(t => `<label class="row" style="gap:8px;margin:4px 0"><input type="radio" name="mpterm" value="${esc(t.id)}" data-chg="posTerminal" ${t.id === eq.mpTerminal ? 'checked' : ''}>
+          <span class="mono" style="flex:1">${esc(t.id.split('__')[1] || t.id)}</span><span class="muted">${t.operating_mode === 'PDV' ? 'modo integrado ✓' : esc(t.operating_mode || '')}</span>
+          ${t.operating_mode !== 'PDV' && esAdmin() ? `<button class="btn sm" data-act="posModoPDV" data-id="${esc(t.id)}">Activar modo integrado</button>` : ''}</label>`).join('')}</div>` : ''}</div>`;
   h += `<div class="card" style="margin-top:16px"><div class="row" style="justify-content:space-between"><h3>Cierres anteriores</h3>${hist.length ? '<button class="btn sm" data-act="cajaCSV">⬇ Cierres CSV</button>' : ''}</div>
     ${hist.length ? `<table class="t"><thead><tr><th>Apertura</th><th>Cierre</th><th>Responsable</th><th class="n">Ventas</th><th class="n">Propinas</th><th class="n">Esperado</th><th class="n">Contado</th><th class="n">Diferencia</th></tr></thead><tbody>
       ${hist.slice(0, 30).map(x => `<tr><td>${fts(x.apertura)}</td><td>${fts(x.cierre)}</td><td>${esc(x.cerradaPor || x.abiertaPor || '')}</td><td class="n mono">${money(x.res.ventas)}</td><td class="n mono">${money(x.res.propinas)}</td><td class="n mono">${money(x.res.esperado)}</td><td class="n mono">${money(x.contado)}</td>
@@ -1967,16 +1970,14 @@ const UI = {
     finally { Maquina.ocupada = false; } },
   maqCancelar() { verMaquina('Cancelando…'); Maquina.cancelar(); },
   maqCerrar() { $('#maq-ov').hidden = true; },
-  posProv(el) { cfgPOS(D()).proveedor = el.value; changed(); renderConfig(); },
-  posEquipo(el) { EquipoPOS.set({ [el.dataset.k]: el.value.trim() }); Maquina.tbkPuerto = null; toast('Guardado en este equipo'); },
-  async posProbar() { const st = $('#pos-estado'); st.textContent = 'Probando…';
-    try { if (Maquina.prov() === 'transbank') { const P = await Maquina.tbk(); const ok = await P.poll(); st.textContent = ok ? `✅ Máquina conectada (${Maquina.tbkPuerto})` : '⚠️ El programa responde, pero la máquina no.'; }
-      else { const r = await Maquina.mp('terminales'), T = r.data?.terminals || [];
-        st.innerHTML = T.length ? `✅ ${T.length} máquina(s) en la cuenta. Elige la de este equipo:` : '⚠️ La cuenta no tiene máquinas Point asociadas.';
-        $('#pos-terms').innerHTML = T.map(t => `<label class="row" style="gap:8px;margin:4px 0"><input type="radio" name="mpterm" value="${esc(t.id)}" data-chg="posTerminal" ${t.id === EquipoPOS.get().mpTerminal ? 'checked' : ''}>
-          <span class="mono" style="flex:1">${esc(t.id.split('__')[1] || t.id)}</span><span class="muted">${t.operating_mode === 'PDV' ? 'modo integrado ✓' : esc(t.operating_mode || '')}</span>
-          ${t.operating_mode !== 'PDV' && esAdmin() ? `<button class="btn sm" data-act="posModoPDV" data-id="${esc(t.id)}">Activar modo integrado</button>` : ''}</label>`).join(''); }
-    } catch (e) { st.textContent = '⚠️ ' + (e.message || e); } },
+  posProv(el) { cfgPOS(D()).proveedor = el.value; Maquina.posMsg = ''; Maquina.terms = null; changed(); renderConfig(); },
+  posEquipo(el) { EquipoPOS.set({ [el.dataset.k]: el.value.trim() }); Maquina.tbkPuerto = null; Maquina.posMsg = ''; toast('Guardado en este equipo'); },
+  async posProbar() { Maquina.posMsg = 'Probando…'; Maquina.terms = null; renderCaja();
+    try { if (Maquina.prov() === 'transbank') { const P = await Maquina.tbk(); const ok = await P.poll(); Maquina.posMsg = ok ? `✅ Máquina conectada (${Maquina.tbkPuerto})` : '⚠️ El programa responde, pero la máquina no.'; }
+      else { const r = await Maquina.mp('terminales'); Maquina.terms = r.data?.terminals || [];
+        Maquina.posMsg = Maquina.terms.length ? `✅ ${Maquina.terms.length} máquina(s) en la cuenta. Elige la de este equipo:` : '⚠️ La cuenta no tiene máquinas Point asociadas.'; }
+    } catch (e) { Maquina.posMsg = '⚠️ ' + (e.message || e); }
+    if (VISTA === 'caja') renderCaja(); },
   posTerminal(el) { EquipoPOS.set({ mpTerminal: el.value }); if (esAdmin() && !cfgPOS(D()).mpTerminal) { cfgPOS(D()).mpTerminal = el.value; changed(); } toast('Máquina asignada a este equipo'); },
   async posModoPDV(el) { try { await Maquina.mp('modo_pdv', { terminal: el.dataset.id }); toast('Listo. Reinicia la máquina para aplicar el modo integrado.'); UI.posProbar(); } catch (e) { toast('⚠️ ' + e.message); } },
   async posToken() { const t = $('#mp-token').value.trim(); if (!t) { toast('Pega la clave de Mercado Pago'); return; }

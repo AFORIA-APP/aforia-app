@@ -1,0 +1,59 @@
+// Ayudantes compartidos de las pruebas de punta a punta (Playwright).
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { iniciarServidor } from './servidor.mjs';
+
+const require = createRequire(import.meta.url);
+export const { chromium } = require('playwright');
+const MOCKS = fileURLToPath(new URL('./mocks/', import.meta.url));
+// Hasta que three.js esté copiado en vendor/, se sirve desde una instalación local.
+const THREE = process.env.THREE_DIR || fileURLToPath(new URL('../node_modules/three/', import.meta.url));
+
+let servidor = null;
+export async function servidorCompartido() { return servidor ||= await iniciarServidor(0); }
+export async function cerrarServidor() { if (servidor) { await servidor.cerrar(); servidor = null; } }
+
+export async function abrirApp({ nube = false, offline = false, ruta = 'SMR.html', browser: b0 } = {}) {
+  const { url } = await servidorCompartido();
+  const browser = b0 || await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+  const ctx = await browser.newContext({ viewport: { width: 1300, height: 800 } });
+  if (nube) {
+    await ctx.addInitScript({ path: join(MOCKS, 'mercadopago-mock.js') });
+    await ctx.addInitScript({ path: join(MOCKS, 'supabase-mock.js') });
+  }
+  if (existsSync(THREE)) await ctx.route(/cdn\.jsdelivr\.net\/npm\/three@[^/]+\/(.*)$/, r => r.fulfill({ path: join(THREE, r.request().url().replace(/.*three@[^/]+\//, '')), contentType: 'application/javascript' }));
+  await ctx.route(/fonts\.(googleapis|gstatic)/, r => r.abort());
+  await ctx.route(/\/config\.js$/, r => r.fulfill({ contentType: 'application/javascript',
+    body: nube ? "window.SMR_CONFIG={supabaseUrl:'https://x.supabase.co',supabaseKey:'k'}" : '' }));
+  const page = await ctx.newPage(); const errores = [];
+  page.on('pageerror', e => errores.push('PAGEERROR ' + e.message));
+  page.on('dialog', d => d.accept());
+  await page.goto(`${url}/${ruta}`); await page.waitForTimeout(500);
+  if (offline) await ctx.setOffline(true);
+  return { page, ctx, browser, errores, url, cerrar: async () => { await ctx.close(); if (!b0) await browser.close(); } };
+}
+
+export async function registrarYCrearLocal(page, { email = 'dueno@test.cl', negocio = 'Bar Test', local = 'Cavancha', plantilla = 'mirador' } = {}) {
+  await page.click('[data-act="authModo"][data-m="registro"]');
+  await page.fill('input[name=email]', email); await page.fill('input[name=clave]', 'secreta123');
+  await page.click('[data-act="registro"]'); await page.waitForTimeout(400);
+  await page.fill('input[name=negocio]', negocio); await page.fill('input[name=local]', local);
+  await page.click('[data-act="crearNegocio"]'); await page.waitForTimeout(400);
+  await page.click('[data-act="sede"]'); await page.waitForTimeout(800);
+  await page.click(`[data-tpl="${plantilla}"]`); await page.waitForTimeout(2500);
+}
+
+// Sienta un grupo en la primera mesa libre (no de barra), pide los 2 primeros productos y pide la cuenta.
+export async function sentarYPedir(page, nombre, { cuenta = true } = {}) {
+  const id = await page.evaluate(() => { const d = SMR.S().sedes[SMR.S().sede]; const ocup = new Set(d.visitas.filter(v => !v.t.limpia).map(v => v.mesaId));
+    return d.mesas.find(m => m.forma !== 'barra' && m.cap >= 2 && !ocup.has(m.id)).id; });
+  await page.evaluate(id => SMR.abrirMesa(id), id); await page.waitForTimeout(300);
+  await page.fill('#dr-nombre', nombre); await page.click('[data-act="sentar"]'); await page.waitForTimeout(300);
+  await page.click('#cart-prods .prod >> nth=0'); await page.click('#cart-prods .prod >> nth=1');
+  await page.click('[data-act="enviarPedido"]'); await page.waitForTimeout(300);
+  if (cuenta) { await page.click('[data-act="pedirCuenta"]'); await page.waitForTimeout(300); }
+  return id;
+}
+export const visita = (page, nombre) => page.evaluate(n => SMR.S().sedes[SMR.S().sede].visitas.find(x => x.nombre === n), nombre);
