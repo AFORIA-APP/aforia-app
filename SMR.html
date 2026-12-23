@@ -142,6 +142,16 @@ table.t tr:hover td{background:#f8fafc}
 .muted{color:var(--ink-3)}
 #toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%) translateY(20px);background:#0f172a;color:#fff;padding:12px 18px;border-radius:12px;font-weight:600;font-size:13px;opacity:0;transition:.25s;z-index:300;pointer-events:none;max-width:90vw}
 #toast.on{opacity:1;transform:translateX(-50%)}
+#boleta-ov{position:fixed;inset:0;z-index:250;background:#0f172acc;display:flex;align-items:center;justify-content:center;padding:20px}
+#boleta-ov[hidden]{display:none}
+.bol{background:#fff;color:#0f172a;border-radius:16px;padding:22px;width:380px;max-width:100%;max-height:92vh;overflow:auto;text-align:center;font-size:13px;box-shadow:0 20px 60px #0008}
+.bol h3{margin:0 0 4px;font-size:17px}
+.bol-tit{font-weight:800;margin:14px 0 4px;border:2px solid #dc2626;color:#dc2626;padding:8px;border-radius:8px}
+.bol-prueba{background:#fef3c7;color:#92400e;font-weight:700;font-size:11px;padding:6px;border-radius:8px;margin-bottom:12px}
+.bol table{width:100%;border-collapse:collapse;margin-top:12px;text-align:left}
+.bol td{padding:5px 0;border-bottom:1px dashed #e2e8f0}.bol td.n{text-align:right;white-space:nowrap}
+.bol tr.sep td{border-top:1px solid #0f172a}.bol tr.btot td{font-weight:800;font-size:15px}
+.bol .f{display:block;text-align:left}.bol .f .in{width:100%;box-sizing:border-box}
 #tip{position:fixed;pointer-events:none;z-index:400;background:#0f172af2;color:#fff;padding:10px 12px;border-radius:10px;font-size:12px;line-height:1.45;white-space:pre-line;max-width:280px;box-shadow:0 12px 30px #0005;display:none}
 
 /* estados de mesa */
@@ -348,6 +358,7 @@ svg.chart .hit:hover{fill:#0f172a08}
 
 <div id="tip"></div>
 <div id="toast"></div>
+<div id="boleta-ov" hidden></div>
 <input type="file" id="file-import" accept="application/json" hidden data-chg="importar">
 
 <script src="config.js" onerror="void 0"></script>
@@ -561,6 +572,43 @@ const mesaById = (d, id) => d.mesas.find(m => m.id === id);
 const zonaById = (d, id) => d.zonas.find(z => z.id === id);
 const staffById = (d, id) => d.staff.find(s => s.id === id);
 const totalVisita = v => sum(v.pedidos.flatMap(p => p.items.map(i => i.pre * i.q)));
+/* ---------- Boleta electrónica (tipo 39) ----------
+   Modo prueba: folio interno y sin envío al SII. Cuando se conecte un proveedor autorizado,
+   él asigna el folio, firma el documento y lo envía al SII. */
+const IVA = 0.19;
+const cfgBoleta = d => (d.config.boleta ||= { folio: 0, modo: 'prueba', rut: '', razon: '', giro: '', dir: '', comuna: '' });
+function emitirBoleta(d, v, now) {
+  if (v.boleta) return v.boleta;
+  const c = cfgBoleta(d), total = v.total ?? totalVisita(v), neto = Math.round(total / (1 + IVA));
+  const agrup = {}; for (const p of v.pedidos) for (const i of p.items) { const k = i.nom + '|' + i.pre; (agrup[k] ||= { nom: i.nom, pre: i.pre, q: 0 }).q += i.q; }
+  c.folio = (c.folio || 0) + 1;
+  return v.boleta = { folio: c.folio, tipo: 39, ts: now, items: Object.values(agrup), neto, iva: total - neto, total, propina: v.propina || 0, metodo: v.metodo, modo: c.modo || 'prueba' };
+}
+function textoBoleta(d, v) {
+  const b = v.boleta, c = cfgBoleta(d), nom = c.razon || SEDES[S.sede]?.nombre || 'Local';
+  return [`${nom}${c.rut ? ' · RUT ' + c.rut : ''}`, `Boleta electrónica N° ${b.folio}${b.modo === 'prueba' ? ' (PRUEBA, sin validez tributaria)' : ''}`, fts(b.ts),
+    ...b.items.map(i => `${i.q} x ${i.nom}  ${money(i.pre * i.q)}`), `Neto ${money(b.neto)} · IVA ${money(b.iva)}`, `TOTAL ${money(b.total)}`,
+    b.propina ? `Propina voluntaria ${money(b.propina)}` : '', `Pago: ${b.metodo}`, '¡Gracias por tu visita!'].filter(Boolean).join('\n');
+}
+function verBoleta(v) {
+  const d = D(), b = v.boleta, c = cfgBoleta(d); if (!b) return;
+  const ov = $('#boleta-ov'); ov.hidden = false;
+  ov.innerHTML = `<div class="bol" role="dialog" aria-label="Boleta electrónica">
+    ${b.modo === 'prueba' ? '<div class="bol-prueba">MODO PRUEBA · sin validez tributaria</div>' : ''}
+    <h3>${esc(c.razon || SEDES[S.sede]?.nombre || 'Local')}</h3>
+    <div class="muted">${c.rut ? 'RUT ' + esc(c.rut) : 'RUT sin configurar'}${c.giro ? ' · ' + esc(c.giro) : ''}</div>
+    ${c.dir ? `<div class="muted">${esc(c.dir)}${c.comuna ? ', ' + esc(c.comuna) : ''}</div>` : ''}
+    <div class="bol-tit">BOLETA ELECTRÓNICA<br>N° ${b.folio}</div>
+    <div class="muted">${fts(b.ts)}</div>
+    <table>${b.items.map(i => `<tr><td>${i.q} × ${esc(i.nom)}</td><td class="n">${money(i.pre * i.q)}</td></tr>`).join('')}
+      <tr class="sep"><td>Neto</td><td class="n">${money(b.neto)}</td></tr><tr><td>IVA 19%</td><td class="n">${money(b.iva)}</td></tr>
+      <tr class="btot"><td>Total</td><td class="n">${money(b.total)}</td></tr>
+      ${b.propina ? `<tr><td>Propina voluntaria (no afecta a IVA)</td><td class="n">${money(b.propina)}</td></tr>` : ''}
+      <tr><td>Medio de pago</td><td class="n">${esc(b.metodo || '')}</td></tr></table>
+    <label class="f" style="margin-top:12px">Enviar al cliente<input class="in" id="bol-dest" placeholder="Correo o WhatsApp (+569…)"></label>
+    <div class="row" style="margin-top:10px"><button class="btn pri" style="flex:1" data-act="bolEnviar" data-v="${v.id}">📲 Enviar boleta</button><button class="btn" data-act="bolCerrar">Cerrar</button></div>
+  </div>`;
+}
 const resTs = r => tsDe(r.fecha, r.hora);
 const pendRes = r => r.estado === 'pendiente' || r.estado === 'confirmada';
 
@@ -1234,7 +1282,7 @@ function renderDrawer(force) {
       <select class="in" id="dr-metodo" style="flex:1">${METODOS.map(x => `<option>${x}</option>`).join('')}</select>
       <select class="in" id="dr-propina"><option value="10">Propina 10%</option><option value="0">Sin propina</option><option value="15">Propina 15%</option></select></div>
       <button class="btn ok" data-act="cobrar">💳 Cobrar ${money(totalVisita(v))}</button>`;
-    else if (!v.t.liberada) foot = `<div class="muted" style="font-size:12px">Pagado ${money(v.total)} + propina ${money(v.propina)} · ${v.metodo}</div><button class="btn pri" data-act="liberar">🚶 Clientes se retiraron</button>`;
+    else if (!v.t.liberada) foot = `<div class="muted" style="font-size:12px">Pagado ${money(v.total)} + propina ${money(v.propina)} · ${v.metodo}</div><button class="btn" data-act="verBoleta">🧾 ${v.boleta ? `Boleta N° ${v.boleta.folio}` : 'Emitir boleta'}${v.boleta?.enviada ? ' · enviada' : ''}</button><button class="btn pri" data-act="liberar">🚶 Clientes se retiraron</button>`;
     else foot = `<button class="btn ok" data-act="limpiar">✨ Mesa limpia y lista</button>`;
   }
   $('#dr-body').innerHTML = body; $('#dr-foot').innerHTML = foot;
@@ -1510,7 +1558,7 @@ function renderAnalitica() {
       <span style="flex:1"></span>
       <button class="btn sm" data-act="anRefrescar">↻ Actualizar</button>
       <button class="btn sm" data-act="exportar" data-t="visitas">⬇ Visitas CSV</button><button class="btn sm" data-act="exportar" data-t="items">⬇ Ítems CSV</button>
-      <button class="btn sm" data-act="exportar" data-t="reservas">⬇ Reservas CSV</button><button class="btn sm" data-act="exportar" data-t="espera">⬇ Espera CSV</button></div>
+      <button class="btn sm" data-act="exportar" data-t="reservas">⬇ Reservas CSV</button><button class="btn sm" data-act="exportar" data-t="espera">⬇ Espera CSV</button><button class="btn sm" data-act="exportar" data-t="boletas">⬇ Boletas CSV</button></div>
     ${sinDatos ? (NUBE ? `<div class="banner">Aún no hay visitas registradas en este rango. Los indicadores aparecen a medida que el equipo atiende mesas.</div>` : `<div class="banner">No hay visitas en este rango. <button class="btn sm pri" data-act="genDemo" data-n="30">Generar 30 días de datos demo</button> o activa “Simular servicio”.</div>`) : ''}
     ${d.visitas.some(v => v.demo) ? `<p class="muted" style="font-size:12px;margin:0 0 6px">Incluye datos de demostración simulados (se pueden borrar en Configuración).</p>` : ''}
     <div class="sec-t">Ventas</div><div class="kpis">
@@ -1584,6 +1632,8 @@ function exportar(tipo) {
     for (const v of V) for (const p of v.pedidos) for (const i of p.items) rows.push([v.id, p.id, dkey(p.ts), nm(v.mesaId), fts(p.ts), fts(p.listo), fts(p.entregado), fmin(p.listo && p.listo - p.ts), fmin(p.entregado && p.listo && p.entregado - p.listo), i.nom, i.cat, i.q, i.pre, i.q * i.pre]); }
   else if (tipo === 'reservas') rows = [['reserva_id', 'sede', 'fecha', 'hora', 'cliente', 'telefono', 'email', 'personas', 'mesa_asignada', 'mesa_real', 'canal', 'estado', 'creada', 'anticipacion_h', 'llegada', 'atraso_min', 'notas'],
     ...d.reservas.filter(r => inR(r.fecha)).map(r => [r.id, sede, r.fecha, r.hora, r.nombre, r.tel, r.email, r.pax, nm(r.mesaId), nm(r.mesaReal), r.canal, r.estado, fts(r.creada), r.creada ? ((resTs(r) - r.creada) / HORA).toFixed(1).replace('.', ',') : '', fts(r.llegada), fmin(r.llegada && r.llegada - resTs(r)), r.notas])];
+  else if (tipo === 'boletas') rows = [['folio', 'tipo', 'modo', 'sede', 'fecha_hora', 'mesa', 'neto', 'iva', 'total', 'propina', 'medio_pago', 'enviada_a', 'visita_id'],
+    ...d.visitas.filter(v => v.boleta && inR(dkey(v.boleta.ts))).sort((a, b) => a.boleta.folio - b.boleta.folio).map(v => [v.boleta.folio, v.boleta.tipo, v.boleta.modo, sede, fts(v.boleta.ts), nm(v.mesaId), v.boleta.neto, v.boleta.iva, v.boleta.total, v.boleta.propina, v.boleta.metodo, v.boleta.enviada || '', v.id])];
   else rows = [['espera_id', 'sede', 'fecha', 'cliente', 'telefono', 'personas', 'llegada', 'cotizado_min', 'estado', 'sentado', 'salida', 'espera_real_min', 'diferencia_min'],
     ...d.espera.filter(e => inR(dkey(e.llegada))).map(e => { const real = (e.sentado || e.salida) ? ((e.sentado || e.salida) - e.llegada) : null; return [e.id, sede, dkey(e.llegada), e.nombre, e.tel, e.pax, fts(e.llegada), e.cotizado, e.estado, fts(e.sentado), fts(e.salida), fmin(real), real != null ? (real / MIN - e.cotizado).toFixed(1).replace('.', ',') : '']; })];
   descargar(`smr_${(SEDES[S.sede]?.nombre || S.sede).replace(/\W+/g, '_').toLowerCase()}_${tipo}_${desde}_${hasta}.csv`, csv(rows));
@@ -1618,6 +1668,10 @@ function renderConfig() {
       <label class="f full">Ambiente de la maqueta 3D<select id="mk-estilo"><option value="dia">☀️ Día: restaurante, café, terraza</option><option value="noche" ${SEDES[S.sede]?.noche ? 'selected' : ''}>🌙 Noche: bar, sky bar, discoteca</option></select></label></div>
       <button class="btn pri" style="margin-top:10px" data-act="marcaGuardar">Guardar marca</button></div>
     <div class="card"><h3>Equipo y accesos</h3><p class="sub">Invita por correo y asigna un rol: cada rol ve solo lo que necesita.</p><div id="cfg-equipo" class="muted">Cargando…</div></div>` : ''}
+    <div class="card span2"><h3>Boleta electrónica</h3><p class="sub">Cada cobro emite una boleta digital que se envía al cliente por correo o WhatsApp, sin imprimir. <b>Modo prueba:</b> las boletas no tienen validez tributaria hasta conectar un proveedor autorizado por el SII, lo que requiere inicio de actividades.</p>
+      <div class="form">${[['rut', 'RUT del emisor', '76.123.456-7'], ['razon', 'Razón social', 'Mi Local SpA'], ['giro', 'Giro', 'Restaurante y bar'], ['dir', 'Dirección', 'Av. Arturo Prat 1234'], ['comuna', 'Comuna', 'Iquique']].map(([k, l, ph]) => `<label class="f">${l}<input class="in" value="${esc(cfgBoleta(d)[k] || '')}" placeholder="${ph}" data-chg="bolProp" data-k="${k}"></label>`).join('')}
+      <label class="f">Modo<select class="in" disabled><option>Prueba (sin validez tributaria)</option></select></label></div>
+      <p class="muted" style="font-size:12px;margin-top:8px">Boletas emitidas en este local: ${cfgBoleta(d).folio || 0}. Las descargas en Analítica → “Boletas CSV”.</p></div>
     <div class="card span2"><h3>Datos</h3><p class="sub">${NUBE ? 'Los datos se guardan en la nube y se sincronizan en tiempo real con todos los equipos del local.' : `Todo se guarda en este navegador (localStorage · ${(bytes / 1024 / 1024).toFixed(2).replace('.', ',')} MB usados). Exporta un respaldo para moverlo a otro equipo.`}</p>
       <div class="row">
         ${NUBE ? (d.visitas.some(v => v.demo) ? '<button class="btn" data-act="borrarDemo">Borrar datos de prueba</button>' : '') : `<button class="btn pri" data-act="genDemo" data-n="30">Generar 30 días de historial demo</button>
@@ -1723,7 +1777,14 @@ const UI = {
   pedListo(el) { const v = ctxVisita(el.dataset.v), p = v?.pedidos.find(p => p.id === el.dataset.p); if (p) { A.listo(p, Clock.now()); changed(); } },
   pedEntregar(el) { const v = ctxVisita(el.dataset.v), p = v?.pedidos.find(p => p.id === el.dataset.p); if (p) { A.entregar(p, Clock.now()); changed(); } },
   pedirCuenta() { const v = ACT.get(SEL); if (v) { A.cuenta(v, Clock.now()); changed(); renderDrawer(true); } },
-  cobrar() { const v = ACT.get(SEL); if (v) { A.cobrar(v, $('#dr-metodo').value, $('#dr-propina').value, Clock.now()); changed(); renderDrawer(true); } },
+  cobrar() { const v = ACT.get(SEL); if (v) { const now = Clock.now(); A.cobrar(v, $('#dr-metodo').value, $('#dr-propina').value, now); emitirBoleta(D(), v, now); changed(); renderDrawer(true); verBoleta(v); } },
+  verBoleta() { const v = ACT.get(SEL); if (v) { if (!v.boleta) { emitirBoleta(D(), v, v.t.pago || Clock.now()); changed(); } verBoleta(v); } },
+  bolCerrar() { $('#boleta-ov').hidden = true; },
+  bolEnviar(el) { const d = D(), v = d.visitas.find(x => x.id === el.dataset.v); if (!v?.boleta) return; const dest = $('#bol-dest').value.trim(), txt = textoBoleta(d, v);
+    if (!dest) { toast('Escribe un correo o un WhatsApp'); return; }
+    if (dest.includes('@')) location.href = `mailto:${encodeURIComponent(dest)}?subject=${encodeURIComponent('Tu boleta N° ' + v.boleta.folio)}&body=${encodeURIComponent(txt)}`;
+    else { const n = dest.replace(/\D/g, ''); window.open(`https://wa.me/${n.length === 8 ? '569' + n : n.length === 9 ? '56' + n : n}?text=${encodeURIComponent(txt)}`, '_blank'); }
+    v.boleta.enviada = dest; changed(); toast('Boleta lista para enviar'); },
   liberar() { const v = ACT.get(SEL); if (v) { A.liberar(v, Clock.now()); changed(); renderDrawer(true); } },
   limpiar() { const v = ACT.get(SEL); if (v) { A.limpiar(ACT, v, Clock.now()); changed(); renderDrawer(true); } },
   anularVisita(el) { if (!confirm('¿Anular esta visita? Se elimina del historial.')) return; const d = D(), v = d.visitas.find(x => x.id === el.dataset.id); if (!v) return;
@@ -1772,6 +1833,7 @@ const UI = {
   staffDel(el) { const d = D(); d.staff = d.staff.filter(s => s.id !== el.dataset.id); changed(); renderConfig(); },
   servProp(el) { D().config.servicios[+el.dataset.i][el.dataset.k] = el.value; changed(); },
   umbral(el) { D().config.umbrales[el.dataset.k] = Math.max(1, +el.value); changed(); },
+  bolProp(el) { cfgBoleta(D())[el.dataset.k] = el.value.trim(); changed(); },
   genDemo(el) { const n = +el.dataset.n; if (!confirm(`Se generarán ${n} días de operación simulada en todos los locales (reemplaza los datos demo anteriores; tus registros reales se mantienen). ¿Continuar?`)) return;
     const t = performance.now(); generarHistorial(n); changed(); toast(`Historial generado en ${Math.round(performance.now() - t)} ms`); const r = RENDER[VISTA]; if (r) r(true); },
   borrarDemo() { if (!confirm('¿Borrar todos los datos demo/simulados de todos los locales?')) return; borrarDemo(); changed(); const r = RENDER[VISTA]; if (r) r(true); },
@@ -2233,7 +2295,7 @@ Object.assign(UI, {
 document.addEventListener('click', ev => { const el = ev.target.closest('[data-act]'); if (!el || el.disabled) return; const fn = UI[el.dataset.act]; if (fn) { ev.preventDefault(); fn(el, ev); } });
 document.addEventListener('change', ev => { const el = ev.target.closest('[data-chg]'); if (el) UI[el.dataset.chg]?.(el, ev); });
 document.addEventListener('input', ev => { const el = ev.target; if (el.dataset?.inp === 'cartQ') { CART.q = el.value; renderCartParts(); } else if (el.dataset?.inp === 'cartNota') CART.notas[el.dataset.id] = el.value; });
-document.addEventListener('keydown', ev => { if (ev.key === 'Escape') { cerrarDrawer(); hideTip(); } });
+document.addEventListener('keydown', ev => { if (ev.key === 'Escape') { if (!$('#boleta-ov').hidden) { $('#boleta-ov').hidden = true; return; } cerrarDrawer(); hideTip(); } });
 window.addEventListener('beforeunload', ev => {
   if (NUBE) { if (Nube.pendiente()) { Nube.enviar(); ev.preventDefault(); ev.returnValue = ''; } return; }
   if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; } S.reloj = { sim: Clock.now(), real: Date.now() }; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { } });
