@@ -375,6 +375,7 @@ svg.chart .hit:hover{fill:#0f172a08}
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+import { guardarRespaldo, leerRespaldo, guardarCuenta, leerCuenta, borrarDeOtros, esErrorDeRed } from './js/respaldo.js';
 
 /* =====================================================================
    UTILIDADES
@@ -543,7 +544,7 @@ const D = () => S.sedes[S.sede];
 let VER = 0;
 let saveTimer = null;
 function save() {
-  if (NUBE) { Nube.programar(); return; }
+  if (NUBE) { Nube.programar(); Nube.respaldar(); return; }
   if (saveTimer) return;
   saveTimer = setTimeout(() => {
     saveTimer = null; S.reloj = { sim: Clock.now(), real: Date.now() };
@@ -1171,6 +1172,7 @@ const Maquina = {
   // --- Mercado Pago: pasa por la función segura "aforia-pagos" de Supabase ---
   async mp(accion, extra = {}) {
     if (!NUBE || !Nube.sb) throw new Error('Mercado Pago necesita el modo nube (iniciar sesión).');
+    if (navigator.onLine === false) throw new Error('Sin conexión: cobra con Transbank, efectivo o anótalo a mano.');
     const { data, error } = await Nube.sb.functions.invoke('aforia-pagos', { body: { accion, local_id: Nube.local.id, ...extra } });
     if (error) { let m = error.message; try { m = (await error.context.json()).error || m; } catch {} throw new Error(/Failed to send|not found|404/i.test(m) ? 'Falta instalar la función "aforia-pagos" en Supabase.' : m); }
     return data;
@@ -2143,7 +2145,11 @@ const Nube = {
     try {
       await this.sb.rpc('aceptar_invitaciones');
       await this.cargarMembresias();
-    } catch (e) { console.error(e); return pantallaError('No se pudo leer tu cuenta: ' + (e.message || e) + '. ¿Ejecutaste el archivo supabase/schema.sql en Supabase?'); }
+      borrarDeOtros(localStorage, this.user.id); this.sinRed = false;
+    } catch (e) {
+      const c = esErrorDeRed(e) && leerCuenta(localStorage, this.user.id);
+      if (c) { this.miembros = c.miembros; this.locales = c.locales; this.sinRed = true; pantallaLocales(); return; }
+      console.error(e); return pantallaError('No se pudo leer tu cuenta: ' + (e.message || e) + '. ¿Ejecutaste el archivo supabase/schema.sql en Supabase?'); }
     if (!this.miembros.length) return pantallaCrearNegocio();
     pantallaLocales();
   },
@@ -2152,15 +2158,17 @@ const Nube = {
     if (m.error) throw m.error;
     this.miembros = m.data || [];
     const ids = this.miembros.map(x => x.negocio_id);
-    if (!ids.length) { this.locales = []; return; }
+    if (!ids.length) { this.locales = []; guardarCuenta(localStorage, this.user.id, { miembros: [], locales: [] }); return; }
     const l = await this.sb.from('locales').select('*').in('negocio_id', ids).order('creado');
     if (l.error) throw l.error;
     this.locales = l.data || [];
+    guardarCuenta(localStorage, this.user.id, { miembros: this.miembros, locales: this.locales });
   },
   async traer(t, localId) {
     const out = [];
     for (let a = 0; ; a += 1000) {
       const { data, error } = await this.sb.from(t).select('*').eq('local_id', localId).range(a, a + 999);
+      if (error && esErrorDeRed(error)) throw error;
       if (error && t === 'cajas') { this.sinCajas = true; console.warn('Falta la tabla "cajas": ejecuta supabase/migraciones/002_cajas.sql'); return []; }
       if (error) throw error;
       out.push(...data); if (data.length < 1000) break;
@@ -2175,7 +2183,9 @@ const Nube = {
     if (loc.config && Object.keys(loc.config).length) d.config = { ...d.config, ...loc.config };
     this.sinCajas = false;
     const tablas = ['zonas', 'mesas', 'productos', 'personal', 'reservas', 'espera', 'visitas', 'pedidos', 'cajas'];
-    const filas = await Promise.all(tablas.map(t => this.traer(t, id)));
+    let filas;
+    try { filas = await Promise.all(tablas.map(t => this.traer(t, id))); this.desdeRespaldo = false; }
+    catch (e) { const r = esErrorDeRed(e) && leerRespaldo(localStorage, this.user.id, id); if (!r) throw e; return this.restaurar(id, loc, mem, r); }
     const R = Object.fromEntries(tablas.map((t, i) => [t, filas[i]]));
     for (const t of tablas) for (const r of R[t]) this.snap.set(t + ':' + r.id, canon(r.data));
     d.zonas = R.zonas.map(r => r.data); d.mesas = R.mesas.map(r => r.data);
@@ -2200,10 +2210,37 @@ const Nube = {
     if (!d.zonas.length) d.zonas = [{ id: 'sin-zona', nombre: 'Salón', ancho: 18, fondo: 12, piso: 'madera', tipo: 'interior', barra: false, plantas: true }];
     const za = localStorage.getItem('SMR_ZONA_' + id);
     d.zonaActual = d.zonas.some(z => z.id === za) ? za : d.zonas[0].id;
-    S.sedes = { [id]: d };
-    SEDES[id] = { nombre: loc.nombre, color: this.negocio?.marca?.color || '#1d4ed8', negocio: this.negocio?.nombre || '', noche: (d.config.estilo || this.negocio?.marca?.estilo) === 'noche' };
+    this.registrarSede(id, d, loc);
     this.suscribir(id);
     return d;
+  },
+  registrarSede(id, d, loc) {
+    S.sedes = { [id]: d };
+    SEDES[id] = { nombre: loc.nombre, color: this.negocio?.marca?.color || '#1d4ed8', negocio: this.negocio?.nombre || '', noche: (d.config.estilo || this.negocio?.marca?.estilo) === 'noche' };
+  },
+  // Sin red: abre el local desde la copia guardada en este equipo. Lo pendiente se sube al volver la conexión.
+  restaurar(id, loc, mem, r) {
+    this.local = r.local || loc; this.rol = r.rol || mem.rol; this.negocio = r.negocio || mem.negocios;
+    this.snap = new Map(r.snap || []); this.cfgSnap = r.cfgSnap || ''; this.pendPed = new Map(); this.desdeRespaldo = true;
+    const d = r.d; this.registrarSede(id, d, loc);
+    setTimeout(() => this.setEstado('offline'), 0);
+    return d;
+  },
+  respaldar(ya) {
+    if (!this.user || !this.local || !S.sede) return;
+    if (!ya) { if (!this.tResp) this.tResp = setTimeout(() => { this.tResp = null; this.respaldar(true); }, 2000); return; }
+    clearTimeout(this.tResp); this.tResp = null;
+    const r = guardarRespaldo(localStorage, this.user.id, this.local.id, { d: D(), snap: [...this.snap], cfgSnap: this.cfgSnap, rol: this.rol, local: this.local, negocio: this.negocio });
+    if (!r.ok && !this.avisoCuota) { this.avisoCuota = true; toast('⚠️ El equipo no tiene espacio para la copia sin internet. Aforia sigue sincronizando con la nube.'); }
+  },
+  async reconectar() { if (!this.local || !S.sede) return; this.estuvoSinRed = true; await this.enviar(); },
+  // Después de volver la red y subir lo pendiente, trae lo que otros equipos hicieron mientras tanto.
+  async refrescar() {
+    const id = this.local.id, zona = D().zonaActual;
+    await this.cargarLocal(id);
+    if (D().zonas.some(z => z.id === zona)) D().zonaActual = zona;
+    rebuildAct(); G.zonaBuilt = null; $$('.view').forEach(v => delete v.dataset.built); irVista(VISTA); changed(true);
+    this.respaldar(true); toast('Conexión recuperada · todo sincronizado');
   },
   salirLocal() {
     if (this.pendiente()) this.enviar();
@@ -2213,35 +2250,45 @@ const Nube = {
   pendiente() { return !!this.timer || this.enviando; },
   setEstado(e, msg) {
     const el = $('#sync-st'); el.hidden = false;
-    el.className = 'pill ' + ({ ok: 'ok', pend: 'pend', err: 'err' }[e] || '');
-    el.textContent = { ok: '☁️ Sincronizado', pend: '⏳ Guardando…', err: '⚠️ Sin sincronizar' }[e];
+    el.className = 'pill ' + ({ ok: 'ok', pend: 'pend', err: 'err', offline: 'err' }[e] || '');
+    const n = e === 'offline' ? this.pendientes() : 0;
+    el.textContent = { ok: '☁️ Sincronizado', pend: '⏳ Guardando…', err: '⚠️ Sin sincronizar', offline: n ? `📴 Sin conexión · ${n} cambio${n > 1 ? 's' : ''} por subir` : '📴 Sin conexión' }[e];
     el.title = msg || '';
   },
   programar() {
     if (!this.local) return;
     clearTimeout(this.timer); this.timer = setTimeout(() => { this.timer = null; this.enviar(); }, 700);
-    this.setEstado('pend');
+    this.setEstado(navigator.onLine === false ? 'offline' : 'pend');
+  },
+  diferencias(d) {
+    const L = this.local.id, vistos = new Set(), up = {}, admin = esAdmin();
+    const add = (t, id, data, extra) => {
+      const k = t + ':' + id; vistos.add(k); const c = canon(data);
+      if (this.snap.get(k) !== c) (up[t] ??= []).push({ fila: { local_id: L, id, data, ...extra }, c });
+    };
+    for (const [col, t] of COLECCIONES) for (const it of (d[col] || [])) {
+      if (t === 'cajas' && this.sinCajas) continue;
+      if (t === 'visitas') { const { pedidos, ...v } = it; add('visitas', it.id, v); for (const p of pedidos) add('pedidos', p.id, p, { visita_id: it.id }); }
+      else add(t, it.id, it);
+    }
+    const del = {};
+    for (const k of this.snap.keys()) if (!vistos.has(k)) { const i = k.indexOf(':'); (del[k.slice(0, i)] ??= []).push(k.slice(i + 1)); }
+    if (!admin) for (const t of TABLAS_CONFIG) { delete up[t]; delete del[t]; }
+    const c = canon(d.config);
+    return { up, del, cfg: c !== this.cfgSnap && admin ? c : null };
+  },
+  pendientes() {
+    if (!this.local || !S.sede) return 0;
+    const { up, del, cfg } = this.diferencias(D()), n = o => Object.values(o).reduce((a, l) => a + l.length, 0);
+    return n(up) + n(del) + (cfg ? 1 : 0);
   },
   async enviar() {
     if (!this.local || !S.sede) return;
     if (this.enviando) { this.otraVez = true; return; }
     this.enviando = true; clearTimeout(this.timer); this.timer = null;
     try {
-      const d = D(), L = this.local.id, vistos = new Set(), up = {};
-      const add = (t, id, data, extra) => {
-        const k = t + ':' + id; vistos.add(k); const c = canon(data);
-        if (this.snap.get(k) !== c) (up[t] ??= []).push({ fila: { local_id: L, id, data, ...extra }, c });
-      };
-      for (const [col, t] of COLECCIONES) for (const it of (d[col] || [])) {
-        if (t === 'cajas' && this.sinCajas) continue;
-        if (t === 'visitas') { const { pedidos, ...v } = it; add('visitas', it.id, v); for (const p of pedidos) add('pedidos', p.id, p, { visita_id: it.id }); }
-        else add(t, it.id, it);
-      }
-      const del = {};
-      for (const k of this.snap.keys()) if (!vistos.has(k)) { const i = k.indexOf(':'); (del[k.slice(0, i)] ??= []).push(k.slice(i + 1)); }
-      const admin = esAdmin();
+      const d = D(), L = this.local.id, { up, del, cfg } = this.diferencias(d);
       for (const [t, lista] of Object.entries(up)) {
-        if (!admin && TABLAS_CONFIG.includes(t)) continue;
         for (let i = 0; i < lista.length; i += 500) {
           const lote = lista.slice(i, i + 500);
           const { error } = await this.sb.from(t).upsert(lote.map(x => x.fila), { onConflict: 'local_id,id' });
@@ -2250,7 +2297,6 @@ const Nube = {
         }
       }
       for (const [t, ids] of Object.entries(del)) {
-        if (!admin && TABLAS_CONFIG.includes(t)) continue;
         for (let i = 0; i < ids.length; i += 200) {
           const lote = ids.slice(i, i + 200);
           const { error } = await this.sb.from(t).delete().eq('local_id', L).in('id', lote);
@@ -2258,15 +2304,17 @@ const Nube = {
           for (const id of lote) this.snap.delete(t + ':' + id);
         }
       }
-      const cfg = canon(d.config);
-      if (cfg !== this.cfgSnap && admin) {
+      if (cfg) {
         const { error } = await this.sb.from('locales').update({ config: d.config }).eq('id', L);
         if (error) throw error;
         this.cfgSnap = cfg;
       }
+      this.respaldar(true);
+      if (this.estuvoSinRed || this.desdeRespaldo) { this.estuvoSinRed = false; await this.refrescar(); }
       this.setEstado('ok');
     } catch (e) {
-      console.error('Sincronización', e); this.setEstado('err', e.message || String(e));
+      if (esErrorDeRed(e)) { this.estuvoSinRed = true; this.setEstado('offline'); }
+      else { console.error('Sincronización', e); this.setEstado('err', e.message || String(e)); }
       this.timer = setTimeout(() => { this.timer = null; this.enviar(); }, 5000);
     } finally {
       this.enviando = false;
@@ -2279,7 +2327,7 @@ const Nube = {
     for (const t of ['locales', 'zonas', 'mesas', 'productos', 'personal', 'reservas', 'espera', 'visitas', 'pedidos', ...(this.sinCajas ? [] : ['cajas'])])
       ch.on('postgres_changes', { event: '*', schema: 'public', table: t, filter: t === 'locales' ? `id=eq.${id}` : `local_id=eq.${id}` }, p => this.remoto(t, p));
     ch.subscribe(st => {
-      if (st === 'SUBSCRIBED') { if (!this.pendiente()) this.setEstado('ok'); }
+      if (st === 'SUBSCRIBED') { if (!this.pendiente() && navigator.onLine !== false) this.setEstado('ok'); }
       else if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT') this.setEstado('err', 'Tiempo real desconectado; reintentando');
     });
     this.canal = ch;
@@ -2466,7 +2514,9 @@ Object.assign(UI, {
     if (error) { msg.textContent = error.message; return; }
     history.replaceState(null, '', location.pathname); Nube.user = data.user; Nube.despuesLogin();
   },
-  async salir() { if (Nube.sb) { Nube.salirLocal(); await Nube.sb.auth.signOut(); } location.reload(); },
+  async salir() { const n = NUBE ? Nube.pendientes() : 0;
+    if (n && !confirm(`Hay ${n} cambio(s) que todavía no suben a la nube. Si cierras sesión se perderán. ¿Cerrar igual?`)) return;
+    if (Nube.sb) { Nube.salirLocal(); await Nube.sb.auth.signOut(); } location.reload(); },
   async crearNegocio(el) {
     const f = el.closest('form'), msg = $('#auth-msg'); if (!f.reportValidity()) return;
     el.disabled = true;
@@ -2506,6 +2556,9 @@ Object.assign(UI, {
 document.addEventListener('click', ev => { const el = ev.target.closest('[data-act]'); if (!el || el.disabled) return; const fn = UI[el.dataset.act]; if (fn) { ev.preventDefault(); fn(el, ev); } });
 document.addEventListener('change', ev => { const el = ev.target.closest('[data-chg]'); if (el) UI[el.dataset.chg]?.(el, ev); });
 document.addEventListener('input', ev => { const el = ev.target; if (el.dataset?.inp === 'cartQ') { CART.q = el.value; renderCartParts(); } else if (el.dataset?.inp === 'cartNota') CART.notas[el.dataset.id] = el.value; });
+addEventListener('online', () => { if (NUBE) Nube.reconectar(); });
+addEventListener('offline', () => { if (NUBE && Nube.local) Nube.setEstado('offline'); });
+addEventListener('pagehide', () => { if (NUBE) Nube.respaldar(true); });
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost'))
   addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(e => console.warn('Service worker', e)));
 document.addEventListener('keydown', ev => { if (ev.key === 'Escape') { if (!$('#maq-ov').hidden) { if ($('#maq-ov .spin')) return; $('#maq-ov').hidden = true; return; } if (!$('#boleta-ov').hidden) { $('#boleta-ov').hidden = true; return; } cerrarDrawer(); hideTip(); } });
@@ -2524,7 +2577,7 @@ setInterval(() => { if (!S.sede) return; if (cerrarVisitasViejas()) changed(); c
 $('#sim-speed').value = String(Clock.speed);
 tickReloj();
 if (NUBE) Nube.iniciar();
-window.SMR = { S: () => S, A, ACT: () => ACT, changed, abrirMesa, Clock, SIM, Nube, generarHistorial, analizar: () => analizar(D(), ...rangoFechas()) };
+window.SMR = { S: () => S, A, ACT: () => ACT, changed, abrirMesa, UI, Clock, SIM, Nube, generarHistorial, analizar: () => analizar(D(), ...rangoFechas()) };
 </script>
 </body>
 </html>

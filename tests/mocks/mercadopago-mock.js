@@ -3,6 +3,7 @@
   const orig = Object.getOwnPropertyDescriptor(window, 'supabase');
   let real; Object.defineProperty(window, 'supabase', { configurable: true, get: () => real, set: v => {
     const cc = v.createClient; real = { ...v, createClient: (...a) => { const c = cc(...a); c.functions = { async invoke(nombre, { body }) {
+      if (sessionStorage.getItem('MOCK_OFFLINE') === '1') return { data: null, error: { message: 'Failed to send a request to the Edge Function', context: { json: async () => ({}) } } };
       (window.__mp ||= { calls: [], polls: 0 }).calls.push(body.accion);
       const M = window.__mp;
       if (body.accion === 'guardar_token') return body.token.startsWith('APP_USR-') ? { data: { ok: true }, error: null } : { data: null, error: { message: 'x', context: { json: async () => ({ error: 'La clave debe empezar con APP_USR- o TEST-' }) } } };

@@ -2,13 +2,18 @@
   const K = 'MOCK_DB';
   const db = JSON.parse(localStorage.getItem(K) || 'null') || { tables: {}, users: [] };
   const persist = () => localStorage.setItem(K, JSON.stringify(db));
+  // Varias pestañas del mismo navegador comparten la "base de datos": se relee antes de cada operación.
+  const recargar = () => { const x = JSON.parse(localStorage.getItem(K) || 'null'); if (x) { db.tables = x.tables; db.users = x.users; } };
+  // Sin red simulada: cada pestaña marca sessionStorage.MOCK_OFFLINE = '1'. Devuelve el mismo error que supabase-js.
+  const sinRed = () => sessionStorage.getItem('MOCK_OFFLINE') === '1';
+  const errRed = () => ({ data: null, error: { message: 'TypeError: Failed to fetch', details: '', hint: '', code: '' } });
   const T = n => (db.tables[n] ??= []);
   const pk = { miembros: ['negocio_id', 'user_id'], negocios: ['id'], invitaciones: ['id'], locales: ['id'] };
   const keyOf = (t, r) => (pk[t] || ['local_id', 'id']).map(k => r[k]).join('|');
   const chans = [];
   const emit = (t, ev, row, old) => chans.forEach(c => c.hs.filter(h => h.table === t).forEach(h => setTimeout(() => h.cb({ eventType: ev, new: row || {}, old: old || {} }), 5)));
   window.__mockCalls = []; window.__mockDb = db; window.__mockPersist = () => persist();
-  let user = JSON.parse(localStorage.getItem('MOCK_USER') || 'null');
+  let user = JSON.parse(sessionStorage.getItem('MOCK_USER') || 'null');
   const rid = () => crypto.randomUUID();
   class Q {
     constructor(t) { this.t = t; this.f = []; this.op = 'select'; }
@@ -23,7 +28,8 @@
     delete() { this.op = 'delete'; return this; }
     then(res, rej) { try { res(this.run()); } catch (e) { rej(e); } }
     run() {
-      const t = T(this.t); window.__mockCalls.push(this.op + ':' + this.t);
+      if (sinRed()) return errRed();
+      recargar(); const t = T(this.t); window.__mockCalls.push(this.op + ':' + this.t);
       if (!user) return { data: null, error: { message: 'no auth' } };
       const now = new Date().toISOString();
       if (this.op === 'select') {
@@ -54,16 +60,17 @@
   const auth = {
     onAuthStateChange(cb) { this.cb = cb; return { data: { subscription: { unsubscribe() {} } } }; },
     async getSession() { return { data: { session: user ? { user } : null } }; },
-    async signUp({ email }) { user = { id: rid(), email }; localStorage.setItem('MOCK_USER', JSON.stringify(user)); return { data: { user, session: { user } }, error: null }; },
-    async signInWithPassword({ email }) { user = { id: 'u-' + email, email }; localStorage.setItem('MOCK_USER', JSON.stringify(user)); return { data: { user, session: { user } }, error: null }; },
-    async signOut() { user = null; localStorage.removeItem('MOCK_USER'); this.cb?.('SIGNED_OUT'); return {}; },
+    async signUp({ email }) { user = { id: rid(), email }; sessionStorage.setItem('MOCK_USER', JSON.stringify(user)); return { data: { user, session: { user } }, error: null }; },
+    async signInWithPassword({ email }) { user = { id: 'u-' + email, email }; sessionStorage.setItem('MOCK_USER', JSON.stringify(user)); return { data: { user, session: { user } }, error: null }; },
+    async signOut() { user = null; sessionStorage.removeItem('MOCK_USER'); this.cb?.('SIGNED_OUT'); return {}; },
     async resetPasswordForEmail() { return { error: null }; }, async updateUser() { return { data: {}, error: null }; },
   };
   window.supabase = { createClient: () => ({
     auth,
     from: t => new Q(t),
     async rpc(fn, a) {
-      window.__mockCalls.push('rpc:' + fn);
+      if (sinRed()) return errRed();
+      recargar(); window.__mockCalls.push('rpc:' + fn);
       if (fn === 'aceptar_invitaciones') return { data: 0, error: null };
       if (fn === 'crear_negocio') {
         const n = { id: rid(), nombre: a.p_nombre, marca: {}, creado: new Date().toISOString() };
