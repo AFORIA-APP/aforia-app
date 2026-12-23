@@ -8,8 +8,8 @@
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <script type="importmap">
 { "imports": {
-  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
-  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+  "three": "./vendor/three-0.170.0/three.module.js",
+  "three/addons/": "./vendor/three-0.170.0/addons/"
 } }
 </script>
 <style>
@@ -2127,7 +2127,7 @@ const Nube = {
   async iniciar() {
     $('#splash-in').innerHTML = `<h1>afor<span>ia</span><i></i></h1><p>Conectando…</p>`;
     try {
-      if (!window.supabase?.createClient) await cargarScript('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/dist/umd/supabase.js');
+      if (!window.supabase?.createClient) await cargarScript('vendor/supabase-js-2.121.0.js');
       this.sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey);
     } catch (e) { $('#splash-in').innerHTML = `<h1>afor<span>ia</span><i></i></h1><p>No se pudo conectar: ${esc(e.message)}. Revisa tu internet y recarga.</p>`; return; }
     this.sb.auth.onAuthStateChange((ev) => {
@@ -2506,6 +2506,8 @@ Object.assign(UI, {
 document.addEventListener('click', ev => { const el = ev.target.closest('[data-act]'); if (!el || el.disabled) return; const fn = UI[el.dataset.act]; if (fn) { ev.preventDefault(); fn(el, ev); } });
 document.addEventListener('change', ev => { const el = ev.target.closest('[data-chg]'); if (el) UI[el.dataset.chg]?.(el, ev); });
 document.addEventListener('input', ev => { const el = ev.target; if (el.dataset?.inp === 'cartQ') { CART.q = el.value; renderCartParts(); } else if (el.dataset?.inp === 'cartNota') CART.notas[el.dataset.id] = el.value; });
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost'))
+  addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(e => console.warn('Service worker', e)));
 document.addEventListener('keydown', ev => { if (ev.key === 'Escape') { if (!$('#maq-ov').hidden) { if ($('#maq-ov .spin')) return; $('#maq-ov').hidden = true; return; } if (!$('#boleta-ov').hidden) { $('#boleta-ov').hidden = true; return; } cerrarDrawer(); hideTip(); } });
 window.addEventListener('beforeunload', ev => {
   if (NUBE) { if (Nube.pendiente()) { Nube.enviar(); ev.preventDefault(); ev.returnValue = ''; } return; }

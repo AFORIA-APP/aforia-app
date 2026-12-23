@@ -1,15 +1,12 @@
 // Ayudantes compartidos de las pruebas de punta a punta (Playwright).
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { iniciarServidor } from './servidor.mjs';
 
 const require = createRequire(import.meta.url);
 export const { chromium } = require('playwright');
 const MOCKS = fileURLToPath(new URL('./mocks/', import.meta.url));
-// Hasta que three.js esté copiado en vendor/, se sirve desde una instalación local.
-const THREE = process.env.THREE_DIR || fileURLToPath(new URL('../node_modules/three/', import.meta.url));
 
 let servidor = null;
 export async function servidorCompartido() { return servidor ||= await iniciarServidor(0); }
@@ -23,7 +20,6 @@ export async function abrirApp({ nube = false, offline = false, ruta = 'SMR.html
     await ctx.addInitScript({ path: join(MOCKS, 'mercadopago-mock.js') });
     await ctx.addInitScript({ path: join(MOCKS, 'supabase-mock.js') });
   }
-  if (existsSync(THREE)) await ctx.route(/cdn\.jsdelivr\.net\/npm\/three@[^/]+\/(.*)$/, r => r.fulfill({ path: join(THREE, r.request().url().replace(/.*three@[^/]+\//, '')), contentType: 'application/javascript' }));
   await ctx.route(/fonts\.(googleapis|gstatic)/, r => r.abort());
   await ctx.route(/\/config\.js$/, r => r.fulfill({ contentType: 'application/javascript',
     body: nube ? "window.SMR_CONFIG={supabaseUrl:'https://x.supabase.co',supabaseKey:'k'}" : '' }));
