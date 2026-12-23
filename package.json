@@ -1,0 +1,10 @@
+{
+  "name": "aforia",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "bash tests/run.sh" },
+  "devDependencies": {
+    "socket.io": "4.8.4",
+    "three": "0.170.0"
+  }
+}
