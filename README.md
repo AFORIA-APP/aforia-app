@@ -45,6 +45,7 @@ Abre `SMR.html` (o `index.html`) en un navegador moderno (necesita internet para
 
 1. En Supabase, abre **SQL Editor → New query**, pega el contenido de `supabase/schema.sql` y presiona **Run**. Se puede ejecutar de nuevo sin perder datos.
    - Si tu proyecto se creó antes de la caja (diciembre de 2026), ejecuta también `supabase/migraciones/002_cajas.sql` para guardar los turnos de caja en la nube.
+   - Para conectar máquinas de tarjetas (Mercado Pago Point o Transbank POS Integrado), sigue `docs/MAQUINAS-DE-TARJETAS.md`.
 2. En **Authentication → URL Configuration**, pon como *Site URL* la dirección donde publicas la app (por ejemplo la de GitHub Pages).
 3. En **Project Settings → API** copia la *Project URL* y la clave pública (*anon* o *publishable*) en `config.js`. Nunca uses la clave `service_role` / `secret`: esa da acceso total y no debe estar en el navegador.
 4. Abre la app, crea tu cuenta y tu negocio. El primer local se crea con un plano y una carta de ejemplo.

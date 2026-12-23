@@ -226,3 +226,16 @@ begin
     end;
   end loop;
 end $$;
+
+-- ---------- Claves de integraciones de pago (solo la función aforia-pagos las lee) ----------
+
+create table if not exists public.integraciones (
+  local_id    uuid not null references public.locales(id) on delete cascade,
+  proveedor   text not null check (proveedor in ('mercadopago')),
+  secreto     text not null,
+  actualizado timestamptz not null default now(),
+  primary key (local_id, proveedor)
+);
+
+alter table public.integraciones enable row level security;
+revoke all on public.integraciones from anon, authenticated;

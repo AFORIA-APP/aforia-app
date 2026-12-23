@@ -144,6 +144,10 @@ table.t tr:hover td{background:#f8fafc}
 .muted{color:var(--ink-3)}
 #toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%) translateY(20px);background:#0f172a;color:#fff;padding:12px 18px;border-radius:12px;font-weight:600;font-size:13px;opacity:0;transition:.25s;z-index:300;pointer-events:none;max-width:90vw}
 #toast.on{opacity:1;transform:translateX(-50%)}
+#maq-ov{position:fixed;inset:0;z-index:260;background:#0f172acc;display:flex;align-items:center;justify-content:center;padding:20px}
+.maq{background:#fff;border-radius:18px;padding:28px 26px;max-width:360px;width:100%;text-align:center;display:flex;flex-direction:column;gap:14px;align-items:center}
+.maq p{margin:0;font-size:16px;font-weight:600;color:#0f172a}.maq-ic{font-size:44px}.spin{width:34px;height:34px;border:4px solid #e2e8f0;border-top-color:#0f172a;border-radius:50%;animation:gira 0.9s linear infinite}
+@keyframes gira{to{transform:rotate(360deg)}}
 #boleta-ov{position:fixed;inset:0;z-index:250;background:#0f172acc;display:flex;align-items:center;justify-content:center;padding:20px}
 #boleta-ov[hidden]{display:none}
 .bol{background:#fff;color:#0f172a;border-radius:16px;padding:22px;width:380px;max-width:100%;max-height:92vh;overflow:auto;text-align:center;font-size:13px;box-shadow:0 20px 60px #0008}
@@ -363,6 +367,7 @@ svg.chart .hit:hover{fill:#0f172a08}
 <div id="tip"></div>
 <div id="toast"></div>
 <div id="boleta-ov" hidden></div>
+<div id="maq-ov" hidden></div>
 <input type="file" id="file-import" accept="application/json" hidden data-chg="importar">
 
 <script src="config.js" onerror="void 0"></script>
@@ -1135,6 +1140,78 @@ function tipMesa(id) {
 let VISTA = 'sala', SEL = null, EDIT_SEL = null, DR_SIG = '';
 let CART = { mesa: null, items: {}, notas: {}, cat: 'Bebidas', q: '' };
 let PAGO = { v: null, pct: 10, pagos: [] };
+/* ---------- Máquina de tarjetas (Transbank POS Integrado · Mercado Pago Point) ---------- */
+const PROV_POS = { manual: 'Sin conexión (anotar a mano)', transbank: 'Transbank · POS Integrado', mercadopago: 'Mercado Pago · Point' };
+const EquipoPOS = { get: () => { try { return JSON.parse(localStorage.AFORIA_POS_EQUIPO || '{}'); } catch { return {}; } },
+  set(o) { localStorage.AFORIA_POS_EQUIPO = JSON.stringify({ ...EquipoPOS.get(), ...o }); } };
+const cfgPOS = d => (d.config.pos ||= { proveedor: 'manual' });
+const espera = ms => new Promise(r => setTimeout(r, ms));
+const metodoDeTarjeta = (t, def) => /^(D|debit)/i.test(t || '') ? 'Débito' : /^(C|credit|prepaid)/i.test(t || '') ? 'Crédito' : def;
+const Maquina = {
+  prov: () => cfgPOS(D()).proveedor || 'manual',
+  activa: () => Maquina.prov() !== 'manual',
+  cancelado: false, orden: null,
+  // --- Transbank: el "Agente" de Transbank corre en el computador conectado a la máquina ---
+  async tbk() {
+    if (!window.Transbank) await cargarScript('vendor/transbank-pos-sdk-web-5.1.0.js');
+    const P = Transbank.POS, eq = EquipoPOS.get();
+    if (!P.isConnected) {
+      await P.connect(eq.tbkUrl || 'https://localhost:8090', { reconnection: false });
+      for (let i = 0; i < 25 && !P.isConnected; i++) await espera(200);
+      if (!P.isConnected) throw new Error('No encuentro el programa de Transbank en este computador. Revisa que el "Agente POS" esté abierto.');
+      Maquina.tbkPuerto = null;
+    }
+    if (!Maquina.tbkPuerto) {
+      const r = eq.tbkPuerto ? (await P.openPort(eq.tbkPuerto), eq.tbkPuerto) : await P.autoconnect();
+      if (!r) throw new Error('El programa de Transbank está abierto, pero no encuentra la máquina. Revisa el cable USB.');
+      Maquina.tbkPuerto = typeof r === 'string' ? r : eq.tbkPuerto || 'auto';
+    }
+    return P;
+  },
+  // --- Mercado Pago: pasa por la función segura "aforia-pagos" de Supabase ---
+  async mp(accion, extra = {}) {
+    if (!NUBE || !Nube.sb) throw new Error('Mercado Pago necesita el modo nube (iniciar sesión).');
+    const { data, error } = await Nube.sb.functions.invoke('aforia-pagos', { body: { accion, local_id: Nube.local.id, ...extra } });
+    if (error) { let m = error.message; try { m = (await error.context.json()).error || m; } catch {} throw new Error(/Failed to send|not found|404/i.test(m) ? 'Falta instalar la función "aforia-pagos" en Supabase.' : m); }
+    return data;
+  },
+  async cobrar(monto, metodo, aviso) {
+    Maquina.cancelado = false; Maquina.orden = null;
+    const ref = 'AF' + Date.now().toString(36).toUpperCase();
+    if (Maquina.prov() === 'transbank') {
+      aviso('Conectando con la máquina Transbank…');
+      const P = await Maquina.tbk();
+      aviso(`Pasa o acerca la tarjeta en la máquina · ${money(monto)}`);
+      const r = await P.doSale(monto, String(Date.now()).slice(-6), st => st?.responseMessage && aviso(st.responseMessage));
+      if (!r || r.responseCode !== 0) throw new Error(r?.responseMessage || 'La máquina rechazó el pago');
+      return { metodo: metodoDeTarjeta(r.cardType, metodo), monto: r.amount || monto, auth: String(r.authorizationCode || r.operationNumber || ''), op: String(r.operationNumber || ''),
+        ultimos4: r.last4Digits ? String(r.last4Digits) : '', marca: r.cardBrand || '', prov: 'transbank' };
+    }
+    const term = EquipoPOS.get().mpTerminal || cfgPOS(D()).mpTerminal;
+    if (!term) throw new Error('Elige la máquina Point de este equipo en Caja → Máquina de tarjetas.');
+    aviso('Enviando el monto a la máquina Point…');
+    const o = await Maquina.mp('cobrar', { terminal: term, monto, ref, descripcion: `${SEDES[S.sede]?.nombre || 'Consumo'} · ${nomMesa(mesaById(D(), SEL)) || ''}`.slice(0, 150) });
+    Maquina.orden = o.id; const fin = Date.now() + 200000;
+    while (Date.now() < fin) {
+      await espera(2500);
+      const e = await Maquina.mp('estado', { order_id: o.id }), pg = e.transactions?.payments?.[0] || {};
+      if (e.status === 'processed') { Maquina.orden = null;
+        return { metodo: metodoDeTarjeta(pg.payment_method?.type, metodo), monto: Math.round(+(pg.paid_amount || pg.amount || monto)), auth: String(pg.reference?.id || pg.reference_id || pg.id || ''),
+          marca: pg.payment_method?.id || '', prov: 'mercadopago', orden: o.id }; }
+      if (['canceled', 'failed', 'expired', 'refunded'].includes(e.status)) { Maquina.orden = null;
+        throw new Error({ canceled: 'Cobro cancelado', failed: 'La máquina rechazó el pago', expired: 'Se acabó el tiempo para pagar en la máquina', refunded: 'Pago devuelto' }[e.status]); }
+      aviso(e.status === 'at_terminal' ? `La máquina está lista: pasa o acerca la tarjeta · ${money(monto)}` : e.status === 'action_required' ? 'Confirma el pago en la pantalla de la máquina' : 'Esperando a la máquina…');
+      if (Maquina.cancelado) throw new Error('Cobro cancelado');
+    }
+    throw new Error('La máquina no respondió a tiempo');
+  },
+  async cancelar() { Maquina.cancelado = true; if (Maquina.prov() === 'mercadopago' && Maquina.orden) { try { await Maquina.mp('cancelar', { order_id: Maquina.orden }); } catch {} } },
+};
+function verMaquina(txt, error) {
+  const ov = $('#maq-ov'); ov.hidden = false;
+  ov.innerHTML = `<div class="maq"><div class="maq-ic ${error ? 'err' : ''}">${error ? '⚠️' : '📲'}</div><p>${esc(txt)}</p>
+    ${error ? '<button class="btn" data-act="maqCerrar">Volver</button>' : '<div class="spin"></div><button class="btn sm" data-act="maqCancelar">Cancelar cobro</button>'}</div>`;
+}
 const esTarjeta = m => m === 'Débito' || m === 'Crédito';
 function cuentaPago(v) { const consumo = totalVisita(v), propina = Math.round(consumo * PAGO.pct / 100), total = consumo + propina, pagado = sum(PAGO.pagos.map(x => x.monto)); return { consumo, propina, total, pagado, falta: Math.max(0, total - pagado) }; }
 function renderPago(v) {
@@ -1142,15 +1219,16 @@ function renderPago(v) {
   el.innerHTML = `<div class="tot"><span>Consumo</span><b>${money(c.consumo)}</b></div>
     <div class="row"><select class="in" style="flex:1" data-chg="pagoPct">${[[10, 'Propina 10%'], [0, 'Sin propina'], [15, 'Propina 15%']].map(([k, l]) => `<option value="${k}" ${k === PAGO.pct ? 'selected' : ''}>${l} ${k ? '· ' + money(Math.round(c.consumo * k / 100)) : ''}</option>`).join('')}</select></div>
     <div class="tot" style="margin-top:4px"><span>Total a pagar</span><b>${money(c.total)}</b></div>
-    ${PAGO.pagos.map((x, i) => `<div class="pg"><span>${esc(x.metodo)}${x.auth ? ` · op. ${esc(x.auth)}` : ''}</span><b class="mono">${money(x.monto)}</b><button class="btn sm" data-act="pagoQuitar" data-i="${i}" aria-label="Quitar pago">✕</button></div>`).join('')}
+    ${PAGO.pagos.map((x, i) => `<div class="pg"><span>${esc(x.metodo)}${x.prov ? ' 📲' : ''}${x.ultimos4 ? ` ···${esc(x.ultimos4)}` : ''}${x.auth ? ` · op. ${esc(x.auth)}` : ''}</span><b class="mono">${money(x.monto)}</b><button class="btn sm" data-act="pagoQuitar" data-i="${i}" aria-label="Quitar pago">✕</button></div>`).join('')}
     ${c.falta > 0 ? `<div class="pg-nuevo">
       <div class="row"><select class="in" id="pg-metodo" style="flex:1" data-chg="pagoMetodo">${METODOS.map(x => `<option ${x === (PAGO.metodo || METODOS[0]) ? 'selected' : ''}>${x}</option>`).join('')}</select>
         <input class="in mono" id="pg-monto" type="number" min="1" style="width:120px" value="${c.falta}" aria-label="Monto"></div>
-      ${esTarjeta(PAGO.metodo || METODOS[0]) ? '<input class="in" id="pg-auth" style="width:100%;margin-top:6px" placeholder="N° de operación del equipo de tarjeta (opcional)" maxlength="20">' : ''}
-      <div class="row" style="margin-top:6px"><button class="btn" style="flex:1" data-act="pagoAgregar">＋ Agregar pago</button>
+      ${esTarjeta(PAGO.metodo || METODOS[0]) && !Maquina.activa() ? '<input class="in" id="pg-auth" style="width:100%;margin-top:6px" placeholder="N° de operación del equipo de tarjeta (opcional)" maxlength="20">' : ''}
+      ${Maquina.activa() && esTarjeta(PAGO.metodo || METODOS[0]) ? `<button class="btn pri" style="width:100%;margin-top:6px" data-act="pagoMaquina">📲 Enviar este monto a la máquina</button>` : ''}
+      <div class="row" style="margin-top:6px"><button class="btn" style="flex:1" data-act="pagoAgregar">＋ ${Maquina.activa() && esTarjeta(PAGO.metodo || METODOS[0]) ? 'Anotar a mano' : 'Agregar pago'}</button>
         ${[2, 3, 4].map(n => `<button class="btn sm" data-act="pagoDividir" data-n="${n}" title="Dividir en ${n} partes iguales">÷${n}</button>`).join('')}</div>
       <p class="muted" style="font-size:12px;margin:6px 0 0">${PAGO.pagos.length ? `Falta ${money(c.falta)}.` : 'Para pagar con un solo medio, presiona Cobrar. Para dividir la cuenta o mezclar medios, agrega pagos.'}</p></div>` : ''}
-    <button class="btn ok" data-act="cobrar" ${PAGO.pagos.length && c.falta > 0 ? 'disabled' : ''}>💳 ${PAGO.pagos.length ? 'Finalizar cobro' : 'Cobrar'} ${money(c.total)}</button>`;
+    <button class="btn ok" data-act="cobrar" ${PAGO.pagos.length && c.falta > 0 ? 'disabled' : ''}>${!PAGO.pagos.length && Maquina.activa() && esTarjeta(PAGO.metodo || METODOS[0]) ? '📲 Cobrar en la máquina' : '💳 ' + (PAGO.pagos.length ? 'Finalizar cobro' : 'Cobrar')} ${money(c.total)}</button>`;
 }
 let AN = { r: '30', desde: null, hasta: null };
 let RES_FECHA = null;
@@ -1485,6 +1563,11 @@ function renderCaja() {
         <div class="row"><label class="f" style="flex:0 0 240px">Efectivo contado<input class="in mono" id="cj-contado" type="number" min="0" placeholder="${r.esperado}"></label>
         <label class="f" style="flex:1">Comentario (opcional)<input class="in" id="cj-nota" placeholder="Ej.: billete roto, faltó vuelto…"></label></div>
         <button class="btn ok" style="margin-top:10px" data-act="cajaCerrar">🔒 Cerrar caja</button></div></div>`; }
+  const pv = cfgPOS(d).proveedor || 'manual', eq = EquipoPOS.get();
+  h += `<div class="card" style="margin-top:16px"><h3>Máquina de tarjetas de este equipo</h3><p class="sub">${esc(PROV_POS[pv])}${pv === 'manual' ? ' · el dueño puede conectar Transbank o Mercado Pago en Configuración.' : ''}</p>
+    ${pv === 'transbank' ? `<div class="row"><label class="f" style="flex:1">Puerto de la máquina (vacío = buscar solo)<input class="in mono" value="${esc(eq.tbkPuerto || '')}" placeholder="COM3 o /dev/ttyACM0" data-chg="posEquipo" data-k="tbkPuerto"></label>
+      <label class="f" style="flex:1">Dirección del Agente POS<input class="in mono" value="${esc(eq.tbkUrl || '')}" placeholder="https://localhost:8090" data-chg="posEquipo" data-k="tbkUrl"></label></div>` : ''}
+    ${pv !== 'manual' ? `<div class="row" style="margin-top:8px"><button class="btn" data-act="posProbar">${pv === 'mercadopago' ? 'Buscar máquinas' : 'Probar conexión'}</button><span id="pos-estado" class="muted">${pv === 'mercadopago' && eq.mpTerminal ? 'Máquina de este equipo: ' + esc(eq.mpTerminal.split('__')[1] || eq.mpTerminal) : ''}</span></div><div id="pos-terms"></div>` : ''}</div>`;
   h += `<div class="card" style="margin-top:16px"><div class="row" style="justify-content:space-between"><h3>Cierres anteriores</h3>${hist.length ? '<button class="btn sm" data-act="cajaCSV">⬇ Cierres CSV</button>' : ''}</div>
     ${hist.length ? `<table class="t"><thead><tr><th>Apertura</th><th>Cierre</th><th>Responsable</th><th class="n">Ventas</th><th class="n">Propinas</th><th class="n">Esperado</th><th class="n">Contado</th><th class="n">Diferencia</th></tr></thead><tbody>
       ${hist.slice(0, 30).map(x => `<tr><td>${fts(x.apertura)}</td><td>${fts(x.cierre)}</td><td>${esc(x.cerradaPor || x.abiertaPor || '')}</td><td class="n mono">${money(x.res.ventas)}</td><td class="n mono">${money(x.res.propinas)}</td><td class="n mono">${money(x.res.esperado)}</td><td class="n mono">${money(x.contado)}</td>
@@ -1737,6 +1820,13 @@ function renderConfig() {
       <div class="form">${[['rut', 'RUT del emisor', '76.123.456-7'], ['razon', 'Razón social', 'Mi Local SpA'], ['giro', 'Giro', 'Restaurante y bar'], ['dir', 'Dirección', 'Av. Arturo Prat 1234'], ['comuna', 'Comuna', 'Iquique']].map(([k, l, ph]) => `<label class="f">${l}<input class="in" value="${esc(cfgBoleta(d)[k] || '')}" placeholder="${ph}" data-chg="bolProp" data-k="${k}"></label>`).join('')}
       <label class="f">Modo<select class="in" disabled><option>Prueba (sin validez tributaria)</option></select></label></div>
       <p class="muted" style="font-size:12px;margin-top:8px">Boletas emitidas en este local: ${d.visitas.filter(v => v.boleta).length}. Las descargas en Analítica → “Boletas CSV”.</p></div>
+    <div class="card span2"><h3>Máquina de tarjetas</h3><p class="sub">Conecta la máquina del local para que el monto aparezca solo en ella. El garzón no digita nada y el pago queda registrado con su N° de operación.</p>
+      <div class="form"><label class="f">Proveedor<select class="in" data-chg="posProv">${Object.entries(PROV_POS).map(([k, l]) => `<option value="${k}" ${k === cfgPOS(d).proveedor ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
+      ${cfgPOS(d).proveedor === 'transbank' ? `<p class="muted" style="font-size:12px;margin-top:8px">Requiere una máquina <b>POS Integrado</b> de Transbank conectada por USB al computador de la caja, con el programa gratuito <b>“Agente POS”</b> de Transbank instalado. Cada computador se configura en <b>Caja → Máquina de tarjetas</b>.</p>` : ''}
+      ${cfgPOS(d).proveedor === 'mercadopago' ? (!NUBE ? '<p class="muted" style="margin-top:8px">⚠️ Mercado Pago necesita el modo nube.</p>' : cfgPOS(d).mpConectado
+        ? `<p style="margin-top:8px">✅ Cuenta de Mercado Pago conectada. La clave está guardada de forma segura y no se puede ver desde la app. <button class="btn sm" data-act="posDesconectar">Desconectar</button></p><p class="muted" style="font-size:12px">Asigna la máquina Point de cada equipo en <b>Caja → Máquina de tarjetas</b>.</p>`
+        : `<p class="muted" style="font-size:12px;margin-top:8px">Pega la <b>Access Token</b> de producción de tu aplicación de Mercado Pago (empieza con <span class="mono">APP_USR-</span>). Se guarda de forma segura en el servidor; nadie del equipo podrá verla.</p>
+          <div class="row"><input class="in mono" id="mp-token" type="password" autocomplete="off" placeholder="APP_USR-…" style="flex:1"><button class="btn pri" data-act="posToken">Conectar</button></div>`) : ''}</div>
     <div class="card span2"><h3>Datos</h3><p class="sub">${NUBE ? 'Los datos se guardan en la nube y se sincronizan en tiempo real con todos los equipos del local.' : `Todo se guarda en este navegador (localStorage · ${(bytes / 1024 / 1024).toFixed(2).replace('.', ',')} MB usados). Exporta un respaldo para moverlo a otro equipo.`}</p>
       <div class="row">
         ${NUBE ? (d.visitas.some(v => v.demo) ? '<button class="btn" data-act="borrarDemo">Borrar datos de prueba</button>' : '') : `<button class="btn pri" data-act="genDemo" data-n="30">Generar 30 días de historial demo</button>
@@ -1845,6 +1935,7 @@ const UI = {
   pedirCuenta() { const v = ACT.get(SEL); if (v) { A.cuenta(v, Clock.now()); changed(); renderDrawer(true); } },
   cobrar() { const v = ACT.get(SEL); if (!v) return; const now = Clock.now(), c = cuentaPago(v);
     let pagos = PAGO.pagos.map(x => ({ ...x, ts: now }));
+    if (!pagos.length && Maquina.activa() && esTarjeta($('#pg-metodo')?.value || METODOS[0])) { $('#pg-monto').value = c.total; return UI.pagoMaquina(); }
     if (!pagos.length) { const metodo = $('#pg-metodo')?.value || METODOS[0], auth = $('#pg-auth')?.value.trim(); pagos = [{ metodo, monto: c.total, ts: now, ...(auth ? { auth } : {}) }]; }
     else if (c.falta > 0) { toast(`Falta ${money(c.falta)} por pagar`); return; }
     const vuelto = Math.max(0, sum(pagos.map(x => x.monto)) - c.total); if (vuelto) pagos[pagos.length - 1].vuelto = vuelto;
@@ -1866,6 +1957,31 @@ const UI = {
     const metodo = $('#pg-metodo').value, auth = $('#pg-auth')?.value.trim(), c = cuentaPago(v);
     if (metodo !== 'Efectivo' && monto > c.falta) { toast('Solo el efectivo puede superar lo que falta (para dar vuelto)'); return; }
     PAGO.pagos.push({ metodo, monto, ...(auth ? { auth } : {}) }); renderPago(v); },
+  async pagoMaquina() { const v = ACT.get(SEL); if (!v || Maquina.ocupada) return; const c = cuentaPago(v), monto = Math.round(+$('#pg-monto').value);
+    if (!(monto > 0) || monto > c.falta) { toast(`Ingresa un monto entre $1 y ${money(c.falta)}`); return; }
+    const metodo = $('#pg-metodo').value; Maquina.ocupada = true; verMaquina('Preparando el cobro…');
+    try { const pg = await Maquina.cobrar(monto, metodo, t => verMaquina(t));
+      $('#maq-ov').hidden = true; PAGO.pagos.push(pg); toast(`✅ Pago aprobado · ${money(pg.monto)}${pg.ultimos4 ? ' · ···' + pg.ultimos4 : ''}`);
+      if (cuentaPago(v).falta <= 0) UI.cobrar(); else renderPago(v);
+    } catch (e) { verMaquina(e.message || String(e), true); }
+    finally { Maquina.ocupada = false; } },
+  maqCancelar() { verMaquina('Cancelando…'); Maquina.cancelar(); },
+  maqCerrar() { $('#maq-ov').hidden = true; },
+  posProv(el) { cfgPOS(D()).proveedor = el.value; changed(); renderConfig(); },
+  posEquipo(el) { EquipoPOS.set({ [el.dataset.k]: el.value.trim() }); Maquina.tbkPuerto = null; toast('Guardado en este equipo'); },
+  async posProbar() { const st = $('#pos-estado'); st.textContent = 'Probando…';
+    try { if (Maquina.prov() === 'transbank') { const P = await Maquina.tbk(); const ok = await P.poll(); st.textContent = ok ? `✅ Máquina conectada (${Maquina.tbkPuerto})` : '⚠️ El programa responde, pero la máquina no.'; }
+      else { const r = await Maquina.mp('terminales'), T = r.data?.terminals || [];
+        st.innerHTML = T.length ? `✅ ${T.length} máquina(s) en la cuenta. Elige la de este equipo:` : '⚠️ La cuenta no tiene máquinas Point asociadas.';
+        $('#pos-terms').innerHTML = T.map(t => `<label class="row" style="gap:8px;margin:4px 0"><input type="radio" name="mpterm" value="${esc(t.id)}" data-chg="posTerminal" ${t.id === EquipoPOS.get().mpTerminal ? 'checked' : ''}>
+          <span class="mono" style="flex:1">${esc(t.id.split('__')[1] || t.id)}</span><span class="muted">${t.operating_mode === 'PDV' ? 'modo integrado ✓' : esc(t.operating_mode || '')}</span>
+          ${t.operating_mode !== 'PDV' && esAdmin() ? `<button class="btn sm" data-act="posModoPDV" data-id="${esc(t.id)}">Activar modo integrado</button>` : ''}</label>`).join(''); }
+    } catch (e) { st.textContent = '⚠️ ' + (e.message || e); } },
+  posTerminal(el) { EquipoPOS.set({ mpTerminal: el.value }); if (esAdmin() && !cfgPOS(D()).mpTerminal) { cfgPOS(D()).mpTerminal = el.value; changed(); } toast('Máquina asignada a este equipo'); },
+  async posModoPDV(el) { try { await Maquina.mp('modo_pdv', { terminal: el.dataset.id }); toast('Listo. Reinicia la máquina para aplicar el modo integrado.'); UI.posProbar(); } catch (e) { toast('⚠️ ' + e.message); } },
+  async posToken() { const t = $('#mp-token').value.trim(); if (!t) { toast('Pega la clave de Mercado Pago'); return; }
+    try { await Maquina.mp('guardar_token', { token: t }); $('#mp-token').value = ''; cfgPOS(D()).mpConectado = true; changed(); renderConfig(); toast('✅ Mercado Pago conectado'); } catch (e) { toast('⚠️ ' + e.message); } },
+  async posDesconectar() { if (!confirm('¿Desconectar la cuenta de Mercado Pago de este local?')) return; try { await Maquina.mp('borrar_token'); } catch {} cfgPOS(D()).mpConectado = false; changed(); renderConfig(); },
   pagoQuitar(el) { PAGO.pagos.splice(+el.dataset.i, 1); const v = ACT.get(SEL); if (v) renderPago(v); },
   pagoDividir(el) { const v = ACT.get(SEL); if (!v) return; const c = cuentaPago(v), n = +el.dataset.n, parte = Math.ceil(c.total / n);
     $('#pg-monto').value = Math.min(parte, c.falta); toast(`${n} partes de ${money(parte)}`); },
@@ -2389,7 +2505,7 @@ Object.assign(UI, {
 document.addEventListener('click', ev => { const el = ev.target.closest('[data-act]'); if (!el || el.disabled) return; const fn = UI[el.dataset.act]; if (fn) { ev.preventDefault(); fn(el, ev); } });
 document.addEventListener('change', ev => { const el = ev.target.closest('[data-chg]'); if (el) UI[el.dataset.chg]?.(el, ev); });
 document.addEventListener('input', ev => { const el = ev.target; if (el.dataset?.inp === 'cartQ') { CART.q = el.value; renderCartParts(); } else if (el.dataset?.inp === 'cartNota') CART.notas[el.dataset.id] = el.value; });
-document.addEventListener('keydown', ev => { if (ev.key === 'Escape') { if (!$('#boleta-ov').hidden) { $('#boleta-ov').hidden = true; return; } cerrarDrawer(); hideTip(); } });
+document.addEventListener('keydown', ev => { if (ev.key === 'Escape') { if (!$('#maq-ov').hidden) { if ($('#maq-ov .spin')) return; $('#maq-ov').hidden = true; return; } if (!$('#boleta-ov').hidden) { $('#boleta-ov').hidden = true; return; } cerrarDrawer(); hideTip(); } });
 window.addEventListener('beforeunload', ev => {
   if (NUBE) { if (Nube.pendiente()) { Nube.enviar(); ev.preventDefault(); ev.returnValue = ''; } return; }
   if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; } S.reloj = { sim: Clock.now(), real: Date.now() }; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { } });
