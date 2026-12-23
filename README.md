@@ -39,7 +39,17 @@ Exportación CSV (separador `;`, listo para Excel) de visitas, ítems, reservas 
 
 ## Uso
 
-Abre `SMR.html` (o `index.html`) en un navegador moderno (necesita internet para cargar Three.js desde jsDelivr). Si existían datos de la versión 2D anterior (`SMR_MASTER_V3`), se importan la carta y la posición de las mesas.
+Abre `SMR.html` (o `index.html`) en un navegador moderno. Three.js y supabase-js vienen incluidos en `vendor/`, así que no depende de servicios externos para cargar. Si existían datos de la versión 2D anterior (`SMR_MASTER_V3`), se importan la carta y la posición de las mesas.
+
+**Sin internet:** Aforia sigue funcionando y sube los cambios al volver la conexión. Mercado Pago y la boleta real necesitan internet.
+- Después de abrirla una vez con internet, la app queda guardada en el equipo (`sw.js`) y abre aunque no haya red.
+- En modo nube, cada equipo guarda una copia del local. Sin red se puede seguir sentando, pidiendo y cobrando con efectivo o Transbank; arriba aparece "📴 Sin conexión · N cambios por subir".
+- Al volver la red, sube lo pendiente y trae lo que hicieron los otros equipos.
+- Al publicar cambios en `SMR.html` u otro archivo de la app, sube `VERSION` en `sw.js`.
+
+## Pruebas
+
+`npm install` y luego `npm test`. Las pruebas usan Playwright y simulan Supabase, Mercado Pago y el agente de Transbank (`tests/mocks/`).
 
 ## Modo nube (Supabase)
 
