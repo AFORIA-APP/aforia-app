@@ -9,6 +9,7 @@ const NUCLEO = [
   './vendor/supabase-js-2.121.0.js',
   './vendor/transbank-pos-sdk-web-5.1.0.js',
   './js/respaldo.js',
+  './js/inventario.js',
 ];
 const RUTAS = new Set(NUCLEO.map(r => new URL(r, self.location).pathname));
 
@@ -42,7 +43,9 @@ async function cachePrimero(req) {
 self.addEventListener('fetch', ev => {
   const req = ev.request; if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  if (url.origin === self.location.origin && RUTAS.has(url.pathname)) return ev.respondWith(redPrimero(req));
+  // Archivos propios: los de NUCLEO quedan guardados desde la instalación, y cualquier otro de la app
+  // (un módulo nuevo en js/, por ejemplo) se guarda la primera vez que se descarga con internet.
+  if (url.origin === self.location.origin && (RUTAS.has(url.pathname) || /\.(html|js|css|json|svg|png)$/.test(url.pathname))) return ev.respondWith(redPrimero(req));
   // La dirección del sitio sin archivo (…/aforia-app/) es index.html.
   if (url.origin === self.location.origin && url.pathname.endsWith('/') && RUTAS.has(url.pathname + 'index.html'))
     return ev.respondWith(redPrimero(req, new URL('./index.html', self.location).href));

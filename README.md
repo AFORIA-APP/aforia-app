@@ -45,7 +45,7 @@ Abre `SMR.html` (o `index.html`) en un navegador moderno. Three.js y supabase-js
 - Después de abrirla una vez con internet, la app queda guardada en el equipo (`sw.js`) y abre aunque no haya red.
 - En modo nube, cada equipo guarda una copia del local. Sin red se puede seguir sentando, pidiendo y cobrando con efectivo o Transbank; arriba aparece "📴 Sin conexión · N cambios por subir".
 - Al volver la red, sube lo pendiente y trae lo que hicieron los otros equipos.
-- Los cambios publicados llegan solos en la siguiente carga con internet. Si agregas un archivo nuevo a la app, súmalo a `NUCLEO` en `sw.js`.
+- Los cambios publicados llegan solos en la siguiente carga con internet. Si agregas un archivo nuevo a la app, súmalo también a `NUCLEO` en `sw.js` para que quede guardado desde la instalación.
 
 ## Pruebas
 
