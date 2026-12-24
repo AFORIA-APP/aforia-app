@@ -28,6 +28,7 @@ La clave queda guardada en el servidor, igual que la de Mercado Pago. Nadie del 
 
 - El pago siempre se guarda. Si el proveedor no responde o no hay internet, la boleta queda **pendiente** y se reintenta sola al volver la red y cada pocos minutos.
 - Nunca se emite dos veces: cada venta tiene una llave única, y si un reintento llega a un documento ya emitido, el proveedor devuelve ese mismo folio.
+- Si un envío quedó en duda (se cortó la red justo al emitir) y la boleta sigue pendiente al día siguiente, cuando el proveedor ya olvidó esa llave, Aforia busca primero entre los documentos emitidos ese día uno igual (mismo tipo, cliente, total y detalle) y lo recupera en vez de emitir otro.
 - **Caja** muestra las pendientes con el motivo en palabras simples y un botón **Reintentar todas**. El cierre de caja avisa si quedan.
 - **Caja → Documentos de hoy** lista las boletas y facturas del día para reenviarlas, descargarlas o anularlas, aunque la mesa ya esté libre.
 

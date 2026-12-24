@@ -10,7 +10,8 @@
       ? { data: { ambiente: 'pruebas', emisor: EMISOR }, error: null } : err(400, { error: 'La clave no es válida', reintentar: false });
     if (accion === 'desconectar') return { data: { ok: true }, error: null };
     if (accion === 'emitir') {
-      if (B.fallar) return err(B.fallar.status, { error: B.fallar.error || 'OpenFactura está ocupado o no responde; se reintentará', reintentar: B.fallar.reintentar });
+      if (B.fallar) return err(B.fallar.status, { error: B.fallar.error || 'OpenFactura está ocupado o no responde; se reintentará', reintentar: B.fallar.reintentar, incierto: !!B.fallar.incierto });
+      if (body.verificar && B.recuperar) return { data: { ...B.recuperar, recuperado: true }, error: null };
       const e = B.emitidos[body.llave] ||= { folio: B.folio++, token: 'tok' + Object.keys(B.emitidos).length, prueba: true, pdf: 'JVBERi0x' };
       return { data: e, error: null };
     }

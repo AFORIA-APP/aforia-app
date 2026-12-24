@@ -251,3 +251,38 @@ test('Caja lista los documentos de hoy y abre la boleta de una mesa ya liberada'
     assert.deepEqual(errores, []);
   } finally { await cerrar(); }
 });
+
+const DIA = 25 * 3600e3;
+test('pasadas 24 horas de un envío en duda, el reintento busca la boleta antes de emitir otra', async () => {
+  const { page: p, errores, cerrar } = await abrirApp({ nube: true });
+  try {
+    await registrarYCrearLocal(p); await conectarOpenFactura(p);
+    await p.evaluate(() => { window.__bol.fallar = { status: 502, reintentar: true, incierto: true }; });
+    await p.click('[data-v="sala"]'); await sentarYPedir(p, 'Mesa Duda');
+    await p.click('[data-act="cobrar"]'); await p.waitForTimeout(600);
+    let v = await visita(p, 'Mesa Duda'); assert.equal(v.boleta.estado, 'pendiente'); assert.ok(v.boleta.incierto, 'se anota que quedó en duda');
+    await p.evaluate(dia => { window.__bol.fallar = null; window.__bol.recuperar = { folio: 5555, token: 'tR', prueba: true }; SMR.Clock.set(SMR.Clock.now() + dia); }, DIA);
+    await p.click(`#boleta-ov [data-act="bolReintentar"]`); await p.waitForTimeout(600);
+    const em = await emitidos(p), ult = em.at(-1);
+    assert.ok(Array.isArray(ult.verificar?.excluir), 'pide verificar antes de emitir');
+    v = await visita(p, 'Mesa Duda');
+    assert.equal(v.boleta.estado, 'emitida'); assert.equal(v.boleta.folio, 5555); assert.equal(v.boleta.incierto, undefined);
+    assert.deepEqual(errores, []);
+  } finally { await cerrar(); }
+});
+
+test('si el envío falló sin llegar al proveedor, el reintento no necesita verificar', async () => {
+  const { page: p, errores, cerrar } = await abrirApp({ nube: true });
+  try {
+    await registrarYCrearLocal(p); await conectarOpenFactura(p);
+    await p.evaluate(() => { window.__bol.fallar = { status: 502, reintentar: true, incierto: false }; });
+    await p.click('[data-v="sala"]'); await sentarYPedir(p, 'Mesa Segura');
+    await p.click('[data-act="cobrar"]'); await p.waitForTimeout(600);
+    assert.equal((await visita(p, 'Mesa Segura')).boleta.incierto, undefined);
+    await p.evaluate(dia => { window.__bol.fallar = null; SMR.Clock.set(SMR.Clock.now() + dia); }, DIA);
+    await p.click(`#boleta-ov [data-act="bolReintentar"]`); await p.waitForTimeout(600);
+    assert.equal((await emitidos(p)).at(-1).verificar, undefined);
+    assert.equal((await visita(p, 'Mesa Segura')).boleta.estado, 'emitida');
+    assert.deepEqual(errores, []);
+  } finally { await cerrar(); }
+});
