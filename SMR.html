@@ -227,6 +227,15 @@ table.t tr:hover td{background:#f8fafc}
 .tl time{font-weight:800;font-variant-numeric:tabular-nums;width:42px}
 .tl em{margin-left:auto;font-style:normal;color:var(--ink-3);font-variant-numeric:tabular-nums}
 .ped{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:8px;background:#fff}
+#qr-aviso{background:#f59e0b;border-color:#f59e0b;color:#fff;font-weight:700;animation:qrlat 1.6s ease-in-out infinite}
+@keyframes qrlat{50%{box-shadow:0 0 0 6px rgba(245,158,11,.25)}}
+#dr-sol{border-color:#f59e0b;background:#fffbeb}
+.sol{border:1px solid #fcd34d;border-radius:12px;padding:10px 12px;margin-bottom:8px;background:#fff}
+.sol header{display:flex;align-items:center;gap:8px;margin-bottom:6px;font-size:12px;font-weight:700;flex-wrap:wrap}
+.sol ul{margin:0;padding-left:18px;font-size:13px}.sol-nota{margin-top:6px;font-size:12px;font-weight:700;color:#b45309}
+.sol-alertas{margin:6px 0 0;padding-left:18px;color:#dc2626;font-size:12px;font-weight:700}
+.sol .acc{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}.sol .acc .btn{flex:1}
+.cod-qr{font-size:12px;margin-top:6px}.cod-qr b{font-size:16px;letter-spacing:2px}
 .ped header{display:flex;align-items:center;gap:8px;margin-bottom:6px;font-size:12px;font-weight:700}
 .ped header .btn{margin-left:auto}
 .ped ul{margin:0;padding:0 0 0 16px;font-size:13px}
@@ -337,6 +346,7 @@ svg.chart .hit:hover{fill:#0f172a08}
     <header id="top">
       <h1 id="view-title">Sala 3D</h1>
       <span id="sync-st" class="pill" hidden></span>
+      <button class="btn" id="qr-aviso" data-act="qrAviso" hidden></button>
       <div class="clock"><span id="reloj">--:--</span><small id="fecha-hoy"></small><span id="sim-badge" class="pill" hidden></span></div>
       <button class="btn" id="sim-btn" data-act="simToggle" title="Genera clientes, pedidos y pagos automáticamente">▶ Simular servicio</button>
       <select class="in" id="sim-speed" data-chg="simSpeed" title="Velocidad del reloj">
@@ -392,6 +402,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { movsVenta, movsDevolucion, movsDevolucionItem, resumenMermas, stockMap, faltantes, bajoMinimo, costoProducto, consumoPeriodo, normalizarCantidad } from './js/inventario.js';
 import { armarDocumento, normalizarRut } from './js/dte.js';
+import { codigoMesa, alertasSolicitud, pendientesDe } from './js/solicitudes.js';
 import { guardarRespaldo, leerRespaldo, guardarCuenta, leerCuenta, borrarDeOtros, esErrorDeRed } from './js/respaldo.js';
 
 /* =====================================================================
@@ -468,7 +479,7 @@ const nomMesa = m => (esBarra(m) ? 'Barra ' : 'Mesa ') + m.nro;
 const mesaN = (zonaId, nro, forma, cap, x, z, rot = 0) => ({ id: uid(), zonaId, nro, forma, cap, x, z, rot });
 
 function sedeBase() {
-  return { zonas: [], mesas: [], carta: [], staff: [], reservas: [], espera: [], visitas: [], cajas: [], insumos: [], movs: [], zonaActual: null, simDia: null,
+  return { zonas: [], mesas: [], carta: [], staff: [], reservas: [], espera: [], visitas: [], cajas: [], insumos: [], movs: [], solicitudes: [], zonaActual: null, simDia: null,
     config: { servicios: [{ ini: '12:30', fin: '16:30' }, { ini: '19:30', fin: '23:45' }],
       umbrales: { sinPedido: 10, cocinaExtra: 5, servir: 3, cuenta: 8, limpieza: 8 } } };
 }
@@ -816,7 +827,7 @@ const A = {
   sentar(d, act, o, now) {
     const v = { id: uid(), mesaId: o.mesa.id, zonaId: o.mesa.zonaId, pax: +o.pax || 1, nombre: o.nombre || '', origen: o.origen || 'directo',
       reservaId: o.reserva?.id || null, esperaId: o.espera?.id || null, meseroId: o.meseroId || meseroAuto(d, act),
-      t: { llegada: o.llegada ?? now, sentado: now }, pedidos: [], estado: 'activa' };
+      t: { llegada: o.llegada ?? now, sentado: now }, pedidos: [], estado: 'activa', codigo: codigoMesa() };
     if (o.reserva) { const r = o.reserva; r.estado = 'sentada'; r.llegada = r.llegada || o.llegada || now; r.visitaId = v.id; r.mesaReal = o.mesa.id; v.t.llegada = r.llegada; delete r._off; }
     if (o.espera) { const e = o.espera; e.estado = 'sentado'; e.sentado = now; e.visitaId = v.id; v.t.llegada = e.llegada; delete e._s; delete e._pac; }
     if (o.sim) { v.demo = true; v._s = { paso: 'pedir', at: now + rint(2, 9) * MIN }; }
@@ -1176,10 +1187,10 @@ function actualizar3D() {
   for (const o of G.mesas.values()) {
     const m = o.m, e = estadoMesa(d, ACT, m, now), es = ESTADOS[e.k];
     const sel = SEL === m.id || (G.modo === 'edit' && EDIT_SEL === m.id), hov = G.hover === m.id;
-    const key = [e.k, e.v?.pax, e.since, e.r?.id, sel, hov, G.modo, m.nro, m.cap].join('|');
+    const nq = G.modo === 'edit' ? 0 : solPendMesa(m.id), key = [e.k, e.v?.pax, e.since, e.r?.id, sel, hov, G.modo, m.nro, m.cap, nq].join('|');
     if (key === o.key) continue; o.key = key;
     o.top.material.color.set(es.c); o.foot.material.color.set(es.c);
-    o.top.material.emissive.set(sel ? '#ffffff' : hov ? '#ffffff' : '#000000'); o.top.material.emissiveIntensity = sel ? .35 : hov ? .15 : 0;
+    o.top.material.emissive.set(sel || hov ? '#ffffff' : nq ? '#f59e0b' : '#000000'); o.top.material.emissiveIntensity = sel ? .35 : hov ? .15 : nq ? .45 : 0;
     o.foot.material.opacity = sel ? .5 : hov ? .3 : .18;
     const pax = e.v && e.k !== 'sucia' ? e.v.pax : 0;
     o.personas.forEach((p, i) => p.visible = i < pax);
@@ -1187,7 +1198,7 @@ function actualizar3D() {
     o.platos.forEach((p, i) => p.visible = i < platos);
     const el = o.label.element; el.style.setProperty('--c', es.c); el.classList.toggle('sel', sel);
     if (G.modo === 'edit') el.innerHTML = `<b>${cod(m)}</b><i>${m.cap}p · ${m.forma}</i>`;
-    else if (e.v) { const u = umbral(d, e); el.innerHTML = `<b>${cod(m)}</b><i>${es.l}</i><span data-since="${e.since}" ${u ? `data-warn="${u}" data-late="${u * 1.5}"` : ''}></span>`; }
+    else if (e.v) { const u = umbral(d, e); el.innerHTML = `<b>${nq ? '🔔 ' : ''}${cod(m)}</b><i>${es.l}</i><span data-since="${e.since}" ${u ? `data-warn="${u}" data-late="${u * 1.5}"` : ''}></span>`; }
     else if (e.r) el.innerHTML = `<b>${cod(m)}</b><i>Reserva ${e.r.hora} · ${esc(e.r.nombre.split(' ')[0])} (${e.r.pax}p)</i>`;
     else el.innerHTML = `<b>${cod(m)}</b><i>${m.cap}p</i>`;
   }
@@ -1403,7 +1414,7 @@ function irVista(v) {
 }
 function refrescarUI() {
   if (!S.sede) return;
-  refrescarSidebar();
+  refrescarSidebar(); renderQRAviso();
   const r = RENDER[VISTA]; if (r) r(false);
   renderDrawer(false);
   tickTimers();
@@ -1475,13 +1486,41 @@ function abrirMesa(id) {
   $('#drawer').classList.add('open'); DR_SIG = ''; renderDrawer(true); G.lastVer = -1;
 }
 function cerrarDrawer() { if (!SEL) return; SEL = null; $('#drawer').classList.remove('open'); G.lastVer = -1; }
+/* ---- solicitudes del QR ---- */
+// Pendientes (pedidos y llamados) de las mesas ocupadas ahora.
+function solPend(d) { const act = new Set([...ACT.values()].map(v => v.id)); return (d.solicitudes || []).filter(s => s.estado === 'pendiente' && act.has(s.visitaId)).sort((a, b) => a.ts - b.ts); }
+function solPendMesa(mesaId) { const v = ACT.get(mesaId); return v && S.sede ? pendientesDe(D(), v.id).length : 0; }
+const TXT_LLAMADO = { mozo: '🙋 Llamar al garzón', cuenta: '🧾 Pedir la cuenta' };
+function renderQRAviso() {
+  const el = $('#qr-aviso'); if (!el) return;
+  const ps = S.sede ? solPend(D()) : [], n = ps.filter(s => s.tipo === 'pedido').length, m = ps.length - n;
+  el.hidden = !ps.length; if (!ps.length) return;
+  el.textContent = '🔔 ' + [n && `${n} solicitud${n > 1 ? 'es' : ''}`, m && `${m} llamado${m > 1 ? 's' : ''}`].filter(Boolean).join(' · ');
+}
+function avisoSolicitud(d, s) {
+  const m = mesaById(d, s.mesaId); if (!m || ACT.get(m.id)?.id !== s.visitaId) return;
+  toast(`🔔 ${nomMesa(m)}: ${s.tipo === 'pedido' ? 'nuevo pedido por QR' : s.tipo === 'mozo' ? 'llaman al garzón' : 'piden la cuenta'}`);
+}
+function agotadosCarta(d) { const inv = invD(d), st = stockMap(inv); return new Set(d.carta.filter(p => faltantes(inv, p, 1, st).length).map(p => p.id)); }
+function seccionSolicitudes(d, v, now) {
+  const ps = pendientesDe(d, v.id); if (!ps.length) return '';
+  const ag = agotadosCarta(d), otras = (d.solicitudes || []).filter(s => s.visitaId === v.id);
+  return `<div class="box" id="dr-sol"><h4>Solicitudes del QR</h4>${ps.map(s => {
+    if (s.tipo !== 'pedido') return `<div class="sol" data-s="${s.id}"><header>${TXT_LLAMADO[s.tipo] || s.tipo} · ${hhmm(s.ts)} · hace <span data-since="${s.ts}"></span></header></div>`;
+    const al = alertasSolicitud(s, { pax: v.pax, otras, agotados: ag, ahora: now });
+    return `<div class="sol" data-s="${s.id}"><header>📱 Pedido por QR · ${hhmm(s.ts)} · hace <span data-since="${s.ts}"></span>${s.editada ? ' · editado por el cliente' : ''}</header>
+      <ul>${s.items.map(it => `<li>${it.q}× ${esc(it.nom)} <span class="muted">${money(it.pre * it.q)}</span>${it.nota ? `<div class="nota">↳ ${esc(it.nota)}</div>` : ''}</li>`).join('')}</ul>
+      ${s.nota ? `<div class="sol-nota">⚠️ ${esc(s.nota)}</div>` : ''}
+      ${al.length ? `<ul class="sol-alertas">${al.map(a => `<li>${esc(a)}</li>`).join('')}</ul>` : ''}</div>`;
+  }).join('')}</div>`;
+}
 function renderDrawer(force) {
   if (!SEL || !S.sede) return;
   const d = D(), m = mesaById(d, SEL); if (!m) { cerrarDrawer(); return; }
   const now = Clock.now(), e = estadoMesa(d, ACT, m, now), v = e.v, es = ESTADOS[e.k];
   const esperando = d.espera.filter(x => x.estado === 'esperando');
   const resHoy = resPorFecha(d, dkey(now)).filter(r => r.mesaId === m.id && pendRes(r)).sort((a, b) => resTs(a) - resTs(b));
-  const sig = [m.id, e.k, e.r?.id, v ? JSON.stringify([v.pedidos.map(p => [p.id, !!p.listo, !!p.entregado, p.items.length, (p.devs || []).length]), v.meseroId, v.t, v.pax]) : '', esperando.length, resHoy.length, d.staff.length].join('|');
+  const sig = [m.id, e.k, e.r?.id, v ? JSON.stringify([v.pedidos.map(p => [p.id, !!p.listo, !!p.entregado, p.items.length, (p.devs || []).length]), v.meseroId, v.t, v.pax, pendientesDe(d, v.id).map(s => [s.id, s.version]), agotadosCarta(d).size]) : '', esperando.length, resHoy.length, d.staff.length].join('|');
   if (!force && sig === DR_SIG) return; DR_SIG = sig;
   $('#dr-head').innerHTML = `<h2>${nomMesa(m)}</h2><div><span class="st" style="--c:${es.c}">${es.l}</span><div class="muted" style="font-size:12px;margin-top:4px">${esc(zonaById(d, m.zonaId)?.nombre)} · ${m.cap} personas · ${m.forma}</div></div><button class="x" data-act="cerrarDrawer">✕</button>`;
   const staffOpts = sel => d.staff.map(s => `<option value="${s.id}" ${s.id === sel ? 'selected' : ''}>${esc(s.nombre)}</option>`).join('');
@@ -1503,7 +1542,9 @@ function renderDrawer(force) {
       <label class="f">Nombre<input value="${esc(v.nombre)}" data-chg="visitaProp" data-k="nombre"></label>
       <label class="f">Personas<input type="number" min="1" value="${v.pax}" data-chg="visitaProp" data-k="pax"></label>
       <label class="f full">Mesero<select data-chg="visitaProp" data-k="meseroId">${staffOpts(v.meseroId)}</select></label></div>
-      <div class="muted" style="font-size:12px;margin-top:8px">Origen: ${ORIGEN[v.origen] || v.origen}${v.t.llegada < v.t.sentado - MIN ? ` · esperó ${dur(v.t.sentado - v.t.llegada)}` : ''}</div></div>`;
+      <div class="muted" style="font-size:12px;margin-top:8px">Origen: ${ORIGEN[v.origen] || v.origen}${v.t.llegada < v.t.sentado - MIN ? ` · esperó ${dur(v.t.sentado - v.t.llegada)}` : ''}</div>
+      ${NUBE && d.config.qrCodigo !== false && v.codigo && !v.t.pago ? `<div class="cod-qr">Código para pedir: <b class="mono">${v.codigo}</b> <span class="muted">(díselo a la mesa para pedir con el QR)</span></div>` : ''}</div>`;
+    body += seccionSolicitudes(d, v, now);
     if (v.pedidos.length) body += `<div class="box"><h4>Comanda</h4>${v.pedidos.map((p, i) => `<div class="ped"><header>Pedido ${i + 1} · ${hhmm(p.ts)}
       ${!p.listo ? `<span class="pill">En ${ESTACIONES[estPed(p)].toLowerCase()} <span data-since="${p.ts}"></span></span><button class="btn sm" data-act="pedListo" data-v="${v.id}" data-p="${p.id}">Listo</button>`
         : !p.entregado ? `<span class="pill late">Listo hace <span data-since="${p.listo}"></span></span><button class="btn sm ok" data-act="pedEntregar" data-v="${v.id}" data-p="${p.id}">Entregado</button>`
@@ -2336,6 +2377,7 @@ const UI = {
     if (rehacer) { const { nota, ...resto } = it, ped = A.pedido(v, [{ ...resto, q, nota: 'Reposición: ' + motivo }], ts); ped.est = p.est || it.est; d.movs.push(...movsVenta(d, ped, usuario, ts)); dev.reposicion = ped.id; }
     UI.devolverCerrar(); changed(); renderDrawer(true);
     toast(`↩ ${q}× ${it.nom} devuelto${destino === 'merma' ? ' · registrado como merma' : ' · los insumos volvieron al inventario'}${rehacer ? ' · se envió uno nuevo' : ''}`); },
+  qrAviso() { const s = solPend(D())[0]; if (s) abrirMesa(s.mesaId); },
   async bolAnular(el) { const v = D().visitas.find(x => x.id === el.dataset.v), b = v?.boleta; if (!b?.folio || v.nota || !esAdmin()) return;
     if (!confirm(`¿Anular la ${b.tipo === 33 ? 'factura' : 'boleta'} N° ${b.folio} por ${money(b.total)}? Se emite una nota de crédito que la anula ante el SII.`)) return;
     v.nota = { modo: 'proveedor', tipo: 61, ts: Clock.now(), estado: 'pendiente', items: b.items, neto: b.neto, iva: b.iva, total: b.total,
@@ -2435,12 +2477,14 @@ const UI = {
 const ROLES = { dueno: 'Dueño', admin: 'Administrador', cajero: 'Cajero', anfitrion: 'Anfitrión', mesero: 'Mesero', cocina: 'Cocina / Barra' };
 const TODAS_VISTAS = ['sala', 'reservas', 'espera', 'cocina', 'barra', 'caja', 'inventario', 'analitica', 'config'];
 const VISTAS_ROL = { dueno: TODAS_VISTAS, admin: TODAS_VISTAS, cajero: ['sala', 'reservas', 'espera', 'cocina', 'barra', 'caja', 'inventario', 'analitica'], anfitrion: ['sala', 'reservas', 'espera'], mesero: ['sala', 'espera', 'cocina', 'barra'], cocina: ['cocina', 'barra'] };
-const COLECCIONES = [['zonas', 'zonas'], ['mesas', 'mesas'], ['carta', 'productos'], ['staff', 'personal'], ['reservas', 'reservas'], ['espera', 'espera'], ['visitas', 'visitas'], ['cajas', 'cajas'], ['insumos', 'insumos'], ['movs', 'movimientos']];
+const COLECCIONES = [['zonas', 'zonas'], ['mesas', 'mesas'], ['carta', 'productos'], ['staff', 'personal'], ['reservas', 'reservas'], ['espera', 'espera'], ['visitas', 'visitas'], ['cajas', 'cajas'], ['insumos', 'insumos'], ['movs', 'movimientos'], ['solicitudes', 'solicitudes']];
 const TABLAS_CONFIG = ['zonas', 'mesas', 'productos', 'personal'];
 // Tablas que el local lee y escribe, y las opcionales: si su migración no se ha ejecutado, la app sigue
 // funcionando y esos datos quedan en la copia de este equipo.
-const TABLAS_LOCAL = ['zonas', 'mesas', 'productos', 'personal', 'reservas', 'espera', 'visitas', 'pedidos', 'cajas', 'insumos', 'movimientos'];
-const OPCIONALES = { cajas: '002_cajas.sql', insumos: '004_inventario.sql', movimientos: '004_inventario.sql' };
+const TABLAS_LOCAL = ['zonas', 'mesas', 'productos', 'personal', 'reservas', 'espera', 'visitas', 'pedidos', 'cajas', 'insumos', 'movimientos', 'solicitudes'];
+// Tablas que escribe solo el servidor (la función aforia-mesa): la app las lee y las recibe en vivo, nunca las sube.
+const SOLO_LECTURA = new Set(['solicitudes']);
+const OPCIONALES = { cajas: '002_cajas.sql', insumos: '004_inventario.sql', movimientos: '004_inventario.sql', solicitudes: '006_mesa_qr.sql' };
 const COL_DE = Object.fromEntries(COLECCIONES.map(([c, t]) => [t, c]));
 const esAdmin = () => !NUBE || ['dueno', 'admin'].includes(Nube.rol);
 const vistasRol = () => NUBE ? (VISTAS_ROL[Nube.rol] || ['sala']) : TODAS_VISTAS;
@@ -2572,7 +2616,7 @@ const Nube = {
     d.zonas = R.zonas.map(r => r.data); d.mesas = R.mesas.map(r => r.data);
     d.carta = R.productos.map(r => r.data); d.staff = R.personal.map(r => r.data);
     d.reservas = R.reservas.map(r => r.data); d.espera = R.espera.map(r => r.data); d.cajas = R.cajas.map(r => r.data);
-    d.insumos = R.insumos.map(r => r.data); d.movs = R.movimientos.map(r => r.data);
+    d.insumos = R.insumos.map(r => r.data); d.movs = R.movimientos.map(r => r.data); d.solicitudes = R.solicitudes.map(r => r.data);
     if (this.faltan.size) { const r = leerRespaldo(localStorage, this.user.id, id);
       for (const t of this.faltan) if (r?.d?.[COL_DE[t]]) d[COL_DE[t]] = r.d[COL_DE[t]]; }
     const porVisita = new Map();
@@ -2668,12 +2712,12 @@ const Nube = {
       if (this.snap.get(k) !== c) (up[t] ??= []).push({ fila: { local_id: L, id, data, ...extra }, c });
     };
     for (const [col, t] of COLECCIONES) for (const it of (d[col] || [])) {
-      if (this.faltan.has(t)) continue;
+      if (this.faltan.has(t) || SOLO_LECTURA.has(t)) continue;
       if (t === 'visitas') { const { pedidos, ...v } = it; add('visitas', it.id, v); for (const p of pedidos) add('pedidos', p.id, p, { visita_id: it.id }); }
       else add(t, it.id, it);
     }
     const del = {};
-    for (const k of this.snap.keys()) if (!vistos.has(k)) { const i = k.indexOf(':'); (del[k.slice(0, i)] ??= []).push(k.slice(i + 1)); }
+    for (const k of this.snap.keys()) if (!vistos.has(k)) { const i = k.indexOf(':'), t = k.slice(0, i); if (!SOLO_LECTURA.has(t)) (del[t] ??= []).push(k.slice(i + 1)); }
     if (!admin) for (const t of TABLAS_CONFIG) { delete up[t]; delete del[t]; }
     const c = canon(d.config);
     return { up, del, cfg: c !== this.cfgSnap && admin ? c : null };
@@ -2765,8 +2809,9 @@ const Nube = {
         const nueva = { ...row.data, pedidos: [...(i >= 0 ? d.visitas[i].pedidos : []), ...pend.map(x => x.data)].sort((a, b) => a.ts - b.ts) };
         if (i >= 0) d.visitas[i] = nueva; else d.visitas.push(nueva);
       } else {
-        const a = d[COL_DE[t]], i = a.findIndex(x => x.id === row.id);
+        const a = (d[COL_DE[t]] ||= []), i = a.findIndex(x => x.id === row.id);
         if (i >= 0) a[i] = row.data; else a.push(row.data);
+        if (t === 'solicitudes' && i < 0 && row.data.estado === 'pendiente') avisoSolicitud(d, row.data);
       }
     }
     this.aplicado(t === 'zonas' || t === 'mesas');
@@ -2981,7 +3026,7 @@ setInterval(() => { if (!S.sede) return; if (cerrarVisitasViejas()) changed(); c
 $('#sim-speed').value = String(Clock.speed);
 tickReloj();
 if (NUBE) Nube.iniciar();
-window.SMR = { S: () => S, A, ACT: () => ACT, changed, abrirMesa, UI, Clock, SIM, Nube, generarHistorial, analizar: () => analizar(D(), ...rangoFechas()) };
+window.SMR = { S: () => S, A, ACT: () => ACT, changed, abrirMesa, UI, Clock, SIM, Nube, solPendMesa, generarHistorial, analizar: () => analizar(D(), ...rangoFechas()) };
 </script>
 </body>
 </html>
