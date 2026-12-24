@@ -29,7 +29,8 @@ Exportación CSV (separador `;`, listo para Excel) de visitas, ítems, reservas 
 - **Reservas**: alta con canal, asignación automática de mesa, confirmación, check-in, no-show, cancelación y diagrama de ocupación del día por mesa.
 - **Lista de espera**: tiempo cotizado automático vs. tiempo real, sentar en mesa libre, abandono.
 - **Cocina (KDS)**: pedidos en preparación y listos para servir, con alertas por tiempo de preparación.
-- **Analítica**: todos los indicadores por rango de fechas.
+- **Inventario**: insumos con stock, mínimo y costo; compras, mermas, ajustes y conteo físico. Cada producto puede tener receta: al enviar el pedido a cocina o barra se descuentan sus insumos, y si no alcanza aparece "Agotado" en la comanda.
+- **Analítica**: todos los indicadores por rango de fechas, incluido el costo y el margen de cada producto con receta.
 - **Configuración**: carta (precio y tiempo de preparación), meseros, horario, umbrales, respaldo y restauración en JSON, y datos de demostración.
 
 ## Simulación y datos demo
@@ -45,7 +46,7 @@ Abre `SMR.html` (o `index.html`) en un navegador moderno. Three.js y supabase-js
 - Después de abrirla una vez con internet, la app queda guardada en el equipo (`sw.js`) y abre aunque no haya red.
 - En modo nube, cada equipo guarda una copia del local. Sin red se puede seguir sentando, pidiendo y cobrando con efectivo o Transbank; arriba aparece "📴 Sin conexión · N cambios por subir".
 - Al volver la red, sube lo pendiente y trae lo que hicieron los otros equipos.
-- Los cambios publicados llegan solos en la siguiente carga con internet. Si agregas un archivo nuevo a la app, súmalo a `NUCLEO` en `sw.js`.
+- Los cambios publicados llegan solos en la siguiente carga con internet. Si agregas un archivo nuevo a la app, súmalo también a `NUCLEO` en `sw.js` para que quede guardado desde la instalación.
 
 ## Pruebas
 
@@ -55,6 +56,7 @@ Abre `SMR.html` (o `index.html`) en un navegador moderno. Three.js y supabase-js
 
 1. En Supabase, abre **SQL Editor → New query**, pega el contenido de `supabase/schema.sql` y presiona **Run**. Se puede ejecutar de nuevo sin perder datos.
    - Si tu proyecto se creó antes de la caja (diciembre de 2026), ejecuta también `supabase/migraciones/002_cajas.sql` para guardar los turnos de caja en la nube.
+   - Para guardar el inventario en la nube, ejecuta también `supabase/migraciones/004_inventario.sql`. Sin ella, el inventario queda solo en el equipo donde se registra.
    - Para conectar máquinas de tarjetas (Mercado Pago Point o Transbank POS Integrado), sigue `docs/MAQUINAS-DE-TARJETAS.md`.
 2. En **Authentication → URL Configuration**, pon como *Site URL* la dirección donde publicas la app (por ejemplo la de GitHub Pages).
 3. En **Project Settings → API** copia la *Project URL* y la clave pública (*anon* o *publishable*) en `config.js`. Nunca uses la clave `service_role` / `secret`: esa da acceso total y no debe estar en el navegador.
