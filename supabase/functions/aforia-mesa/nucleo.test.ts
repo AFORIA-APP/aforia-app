@@ -58,14 +58,14 @@ Deno.test('sin código o con código incorrecto no se puede pedir', async () => 
   }
   db.local.config.qrCodigo = false;
   assertEquals((await pedir(db, [{ pid: 'p1', q: 1 }], { codigo: undefined })).status, 200);
-  assertEquals((await manejar('carta', { l: L, m: M }, ctx(db))).body.pideCodigo, false);
+  assertEquals((await manejar('carta', { l: L, m: M, disp: 'cel-A' }, ctx(db))).body.pideCodigo, false);
 });
 
 Deno.test('con la mesa cerrada no se puede pedir', async () => {
   const db = base(); db.visitas[0].t.pago = 5;
   const r = await pedir(db, [{ pid: 'p1', q: 1 }]);
   assertEquals([r.status, r.body.codigo], [409, 'cerrada']);
-  assertEquals((await manejar('carta', { l: L, m: M }, ctx(db))).body.abierta, false);
+  assertEquals((await manejar('carta', { l: L, m: M, disp: 'cel-A' }, ctx(db))).body.abierta, false);
 });
 
 Deno.test('con la visita nueva el código viejo no sirve', async () => {
@@ -246,4 +246,15 @@ Deno.test('si el pedido se dividió entre cocina y barra, el progreso es el del 
   db.pedidos[1].entregado = 80;
   assertEquals((await manejar('estado', P(), ctx(db))).body.solicitudes[0].progreso, 'servido');
   assert(id);
+});
+
+Deno.test('el identificador del celular se exige y se guarda acotado', async () => {
+  const db = base();
+  assertEquals((await pedir(db, [{ pid: 'p1', q: 1 }], { disp: '' })).status, 400);
+  assertEquals((await pedir(db, [{ pid: 'p1', q: 1 }], { disp: { x: 1 } })).status, 400);
+  assertEquals(db.solicitudes.length, 0);
+  const largo = 'x'.repeat(500);
+  assertEquals((await pedir(db, [{ pid: 'p1', q: 1 }], { disp: largo })).status, 200);
+  assertEquals(db.solicitudes[0].dispositivo, largo.slice(0, 64));
+  assertEquals((await manejar('estado', P({ disp: largo }), ctx(db))).body.solicitudes.length, 1, 'el mismo celular sigue viendo lo suyo');
 });

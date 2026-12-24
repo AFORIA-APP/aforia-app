@@ -180,7 +180,10 @@ export async function manejar(accion, p = {}, ctx) {
     }
     const f = PUBLICAS[accion];
     if (!f) return no(400, 'Acción desconocida');
-    if (!(await ctx.limitar(`disp:${texto(p.disp, 64) || 'sin'}`, 60, 60))) return no(429, 'Vas muy rápido; espera unos segundos', { codigo: 'limite' });
+    // El identificador del celular lo inventa el propio celular: se acota antes de usarlo o guardarlo.
+    p = { ...p, disp: typeof p.disp === 'string' ? texto(p.disp, 64) : '' };
+    if (!p.disp) return no(400, 'Vuelve a escanear el QR de la mesa');
+    if (!(await ctx.limitar(`disp:${p.disp}`, 60, 60))) return no(429, 'Vas muy rápido; espera unos segundos', { codigo: 'limite' });
     return await f(p, ctx);
   } catch (e) {
     if (e instanceof Falla) return e.r;
