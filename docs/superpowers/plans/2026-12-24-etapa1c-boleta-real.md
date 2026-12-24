@@ -247,3 +247,31 @@
 - [ ] **Step 3:** Implement. Write the guide, and add the README lines: migration 005, deploying `aforia-boletas`, and the three modes.
 - [ ] **Step 4:** Run `npm test` and `LIVE=1 npm run test:openfactura`. Expected: all PASS.
 - [ ] **Step 5:** Commit, push, open a PR to `main`, merge it and wait for Pages `completed success`.
+
+### Task 7: Returned dishes and waste (added 2026-12-24 at the user's request)
+
+The user asked what happens to the ingredients when a dish is returned. Before this task, the only option was "Anular visita", which returns all of the stock; there was no per-dish return.
+
+**Files:**
+- Modify: `js/inventario.js` (new `movsDevolucionItem`, `resumenMermas`; `movsDevolucion` subtracts returns already recorded).
+- Modify: `SMR.html` (a ↩ button per item in the comanda before payment, the `#dev-ov` modal, `A.devolver`, and the Analítica card "Devoluciones y mermas").
+- Test: `tests/unit/inventario.test.mjs`, `tests/e2e/devoluciones.test.mjs`.
+
+**Interfaces:**
+- `movsDevolucionItem(d, item, {pedidoId, devId, destino: 'merma'|'stock', motivo, ts, usuario}) → Mov[]`.
+  - Per recipe line, a `devolucion` movement (+cant) with id `di_${pedidoId}_${devId}_${insumo}`.
+  - For `merma`, a second `merma` movement (−cant) with id `dm_…` and `motivo: 'Plato devuelto: ' + motivo`. The stock stays deducted, but the cost moves from "sold" to "waste".
+- `resumenMermas(d, desde, hasta) → {costo, porMotivo: [{motivo, costo, n}]}`, which includes manual mermas.
+- `p.devs = [{id, pid, nom, pre, q, motivo, destino, ts, usuario}]`. The returned quantity leaves `p.items`, so it is not charged or included in the boleta.
+
+- [ ] **Step 1: Write the failing tests:**
+  - **Unit:** merma pair nets zero stock; stock destination returns the recipe × q; `movsDevolucion` after a partial return returns only the remainder; `resumenMermas` groups by reason.
+  - **e2e:**
+    - a returned dish marked "se botó" is not charged and leaves a merma with its reason;
+    - "no se alcanzó a preparar" restores the stock;
+    - "preparar uno nuevo" sends a replacement to the kitchen and the total stays the same;
+    - the Analítica card lists the reason.
+- [ ] **Step 2:** Run them. Expected: FAIL.
+- [ ] **Step 3:** Implement.
+- [ ] **Step 4:** Run `npm test`. Expected: all PASS.
+- [ ] **Step 5:** Commit: `Platos devueltos: merma o vuelta al inventario, con motivo y análisis`.

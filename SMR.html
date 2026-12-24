@@ -116,7 +116,7 @@ main{display:flex;flex-direction:column;min-width:0;min-height:0}
 .card .sub{color:var(--ink-3);font-size:12px;margin:0 0 14px}
 .bol-modos{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-bottom:12px}
 .bol-modo{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line);border-radius:12px;padding:12px;cursor:pointer}
-.bol-modo:has(input:checked){border-color:var(--acc);box-shadow:0 0 0 1px var(--acc) inset}
+.bol-modo:has(input:checked){border-color:var(--brand);box-shadow:0 0 0 1px var(--brand) inset}
 .bol-modo:has(input:disabled){opacity:.55;cursor:not-allowed}
 .bol-modo b{display:block;font-size:13px}.bol-modo span{display:block;font-size:12px;color:var(--ink-3);margin-top:2px}
 .bol-ok{border:1px solid var(--line);border-radius:12px;padding:12px;font-size:13px;line-height:1.5}
@@ -155,8 +155,10 @@ table.t tr:hover td{background:#f8fafc}
 .maq{background:#fff;border-radius:18px;padding:28px 26px;max-width:360px;width:100%;text-align:center;display:flex;flex-direction:column;gap:14px;align-items:center}
 .maq p{margin:0;font-size:16px;font-weight:600;color:#0f172a}.maq-ic{font-size:44px}.spin{width:34px;height:34px;border:4px solid #e2e8f0;border-top-color:#0f172a;border-radius:50%;animation:gira 0.9s linear infinite}
 @keyframes gira{to{transform:rotate(360deg)}}
-#boleta-ov,#receta-ov{position:fixed;inset:0;z-index:250;background:#0f172acc;display:flex;align-items:center;justify-content:center;padding:20px}
-#boleta-ov[hidden],#receta-ov[hidden]{display:none}
+#boleta-ov,#receta-ov,#dev-ov{position:fixed;inset:0;z-index:250;background:#0f172acc;display:flex;align-items:center;justify-content:center;padding:20px}
+#boleta-ov[hidden],#receta-ov[hidden],#dev-ov[hidden]{display:none}
+.dev-mot{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 10px}.dev-mot label{border:1px solid var(--line);border-radius:999px;padding:5px 10px;font-size:12px;cursor:pointer}.dev-mot label:has(input:checked){border-color:var(--brand);background:var(--brand);color:#fff}.dev-mot input{position:absolute;opacity:0;width:1px;height:1px}.dev-mot label:has(input:focus-visible){outline:2px solid var(--brand);outline-offset:2px}
+.dev-dest label{display:block;border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin-bottom:6px;font-size:13px;cursor:pointer;text-align:left}.dev-dest label:has(input:checked){border-color:var(--brand)}.dev-dest span{display:block;font-size:11px;color:#64748b}
 .bol-pend{background:#fff7ed;color:#9a3412;border-radius:10px;padding:8px 10px;margin-top:10px;font-size:12px;text-align:left}
 .inv-neg{color:#dc2626;font-weight:700}.inv-bajo{color:#b45309;font-weight:700}
 .bol{background:#fff;color:#0f172a;border-radius:16px;padding:22px;width:380px;max-width:100%;max-height:92vh;overflow:auto;text-align:center;font-size:13px;box-shadow:0 20px 60px #0008}
@@ -377,6 +379,7 @@ svg.chart .hit:hover{fill:#0f172a08}
 
 <div id="tip"></div>
 <div id="toast"></div>
+<div id="dev-ov" hidden></div>
 <div id="boleta-ov" hidden></div>
 <div id="receta-ov" hidden></div>
 <div id="maq-ov" hidden></div>
@@ -387,7 +390,7 @@ svg.chart .hit:hover{fill:#0f172a08}
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
-import { movsVenta, movsDevolucion, stockMap, faltantes, bajoMinimo, costoProducto, consumoPeriodo, normalizarCantidad } from './js/inventario.js';
+import { movsVenta, movsDevolucion, movsDevolucionItem, resumenMermas, stockMap, faltantes, bajoMinimo, costoProducto, consumoPeriodo, normalizarCantidad } from './js/inventario.js';
 import { armarDocumento, normalizarRut } from './js/dte.js';
 import { guardarRespaldo, leerRespaldo, guardarCuenta, leerCuenta, borrarDeOtros, esErrorDeRed } from './js/respaldo.js';
 
@@ -601,6 +604,8 @@ const totalVisita = v => sum(v.pedidos.flatMap(p => p.items.map(i => i.pre * i.q
    él asigna el folio, firma el documento y lo envía al SII. */
 const IVA = 0.19;
 const cfgBoleta = d => { const c = (d.config.boleta ||= { folio: 0, modo: 'prueba', rut: '', razon: '', giro: '', dir: '', comuna: '' }); c.modo ||= 'prueba'; c.prov ||= 'openfactura'; return c; };
+const MOTIVOS_DEV = ['Mal preparado', 'Demora', 'Error del pedido', 'No le gustó', 'Producto en mal estado', 'Otro'];
+let DEV = null;
 const PROV_BOLETA = { openfactura: 'OpenFactura (Haulmer)', bsale: 'Bsale', simpleapi: 'Simple API', libredte: 'LibreDTE', facturacioncl: 'Facturacion.cl', otro: 'Otro proveedor' };
 const NOM_PROV_BOLETA = k => ({ openfactura: 'OpenFactura', otro: 'tu proveedor' })[k] || PROV_BOLETA[k] || k;
 // Conector de boletas: habla con la función segura "aforia-boletas". Nunca guarda la clave del proveedor en la app.
@@ -1323,7 +1328,7 @@ function seccionDocumento() {
   if (c.modo !== 'proveedor' || !NUBE) return '';
   const r = PAGO.receptor, fac = !!PAGO.factura;
   return `<div class="pg-doc" style="margin-top:8px">
-    <label class="row" style="gap:6px;font-size:13px;cursor:pointer"><input type="checkbox" id="pg-factura" data-chg="pagoFactura" ${fac ? 'checked' : ''}> Factura para empresa</label>
+    <label style="display:flex;gap:8px;align-items:center;font-size:13px;cursor:pointer"><input type="checkbox" id="pg-factura" data-chg="pagoFactura" ${fac ? 'checked' : ''}> Factura para empresa</label>
     ${fac ? `<div class="row" style="margin-top:6px"><input class="in mono" id="pg-rut" style="flex:1" placeholder="RUT de la empresa" value="${esc(PAGO.rut || '')}" data-chg="pagoDoc" data-k="rut"><button class="btn sm" data-act="bolBuscarRut">Buscar</button></div>
       <div id="pg-receptor" class="muted" style="font-size:12px;margin-top:4px">${r ? `✅ <b>${esc(r.razon)}</b> · ${esc(r.giro || '')} · ${esc(r.dir || '')}${r.comuna ? ', ' + esc(r.comuna) : ''}`
         : PAGO.manual ? '' : 'Escribe el RUT y presiona Buscar: los datos de la empresa se completan solos. <a href="#" data-act="pagoManual">Escribirlos a mano</a>'}</div>
@@ -1351,7 +1356,7 @@ function renderPago(v) {
         ${[2, 3, 4].map(n => `<button class="btn sm" data-act="pagoDividir" data-n="${n}" title="Dividir en ${n} partes iguales">÷${n}</button>`).join('')}</div>
       <p class="muted" style="font-size:12px;margin:6px 0 0">${PAGO.pagos.length ? `Falta ${money(c.falta)}.` : 'Para pagar con un solo medio, presiona Cobrar. Para dividir la cuenta o mezclar medios, agrega pagos.'}</p></div>` : ''}
     ${seccionDocumento()}
-    <button class="btn ok" data-act="cobrar" ${PAGO.pagos.length && c.falta > 0 ? 'disabled' : ''}>${!PAGO.pagos.length && Maquina.activa() && esTarjeta(PAGO.metodo || METODOS[0]) ? '📲 Cobrar en la máquina' : '💳 ' + (PAGO.pagos.length ? 'Finalizar cobro' : 'Cobrar')} ${money(c.total)}</button>`;
+    <button class="btn ok" style="width:100%;margin-top:8px" data-act="cobrar" ${PAGO.pagos.length && c.falta > 0 ? 'disabled' : ''}>${!PAGO.pagos.length && Maquina.activa() && esTarjeta(PAGO.metodo || METODOS[0]) ? '📲 Cobrar en la máquina' : '💳 ' + (PAGO.pagos.length ? 'Finalizar cobro' : 'Cobrar')} ${money(c.total)}</button>`;
 }
 let AN = { r: '30', desde: null, hasta: null };
 let RES_FECHA = null;
@@ -1469,7 +1474,7 @@ function renderDrawer(force) {
   const now = Clock.now(), e = estadoMesa(d, ACT, m, now), v = e.v, es = ESTADOS[e.k];
   const esperando = d.espera.filter(x => x.estado === 'esperando');
   const resHoy = resPorFecha(d, dkey(now)).filter(r => r.mesaId === m.id && pendRes(r)).sort((a, b) => resTs(a) - resTs(b));
-  const sig = [m.id, e.k, e.r?.id, v ? JSON.stringify([v.pedidos.map(p => [p.id, !!p.listo, !!p.entregado]), v.meseroId, v.t, v.pax]) : '', esperando.length, resHoy.length, d.staff.length].join('|');
+  const sig = [m.id, e.k, e.r?.id, v ? JSON.stringify([v.pedidos.map(p => [p.id, !!p.listo, !!p.entregado, p.items.length, (p.devs || []).length]), v.meseroId, v.t, v.pax]) : '', esperando.length, resHoy.length, d.staff.length].join('|');
   if (!force && sig === DR_SIG) return; DR_SIG = sig;
   $('#dr-head').innerHTML = `<h2>${nomMesa(m)}</h2><div><span class="st" style="--c:${es.c}">${es.l}</span><div class="muted" style="font-size:12px;margin-top:4px">${esc(zonaById(d, m.zonaId)?.nombre)} · ${m.cap} personas · ${m.forma}</div></div><button class="x" data-act="cerrarDrawer">✕</button>`;
   const staffOpts = sel => d.staff.map(s => `<option value="${s.id}" ${s.id === sel ? 'selected' : ''}>${esc(s.nombre)}</option>`).join('');
@@ -1496,7 +1501,8 @@ function renderDrawer(force) {
       ${!p.listo ? `<span class="pill">En ${ESTACIONES[estPed(p)].toLowerCase()} <span data-since="${p.ts}"></span></span><button class="btn sm" data-act="pedListo" data-v="${v.id}" data-p="${p.id}">Listo</button>`
         : !p.entregado ? `<span class="pill late">Listo hace <span data-since="${p.listo}"></span></span><button class="btn sm ok" data-act="pedEntregar" data-v="${v.id}" data-p="${p.id}">Entregado</button>`
         : `<span class="pill">Servido · ${ESTACIONES[estPed(p)].toLowerCase()} ${dur(p.listo - p.ts)}</span>`}</header>
-      <ul>${p.items.map(it => `<li>${it.q}× ${esc(it.nom)} <span class="muted">${money(it.pre * it.q)}</span>${it.nota ? `<div class="nota">↳ ${esc(it.nota)}</div>` : ''}</li>`).join('')}</ul></div>`).join('')}</div>`;
+      <ul>${p.items.map((it, ii) => `<li>${it.q}× ${esc(it.nom)} <span class="muted">${money(it.pre * it.q)}</span>${!v.t.pago ? ` <button class="btn sm" style="padding:0 7px;margin-left:6px;line-height:18px;vertical-align:middle" data-act="devolverAbrir" data-v="${v.id}" data-p="${p.id}" data-i="${ii}" title="Devolver este plato" aria-label="Devolver ${esc(it.nom)}">↩</button>` : ''}${it.nota ? `<div class="nota">↳ ${esc(it.nota)}</div>` : ''}</li>`).join('')}
+        ${(p.devs || []).map(x => `<li class="muted"><s>${x.q}× ${esc(x.nom)}</s> ↩ ${esc(x.motivo)} · ${x.destino === 'merma' ? 'merma' : 'volvió al inventario'}${x.reposicion ? ' · se preparó otro' : ''}</li>`).join('')}</ul></div>`).join('')}</div>`;
     const ev = [['Llegada', v.t.llegada], ['Sentado', v.t.sentado]];
     v.pedidos.forEach((p, i) => { ev.push([`Pedido ${i + 1} enviado`, p.ts]); if (p.listo) ev.push([`Pedido ${i + 1} listo`, p.listo]); if (p.entregado) ev.push([`Pedido ${i + 1} servido`, p.entregado]); });
     ev.push(['Cuenta pedida', v.t.cuenta], ['Pagado', v.t.pago], ['Clientes salen', v.t.liberada]);
@@ -1889,6 +1895,17 @@ function verReceta() {
 function textoCostoReceta(d, p) { const costo = costoProducto(d, p), mg = (p.pre || 0) - costo;
   return `Costo ${money(costo)} · Precio ${money(p.pre)} · Margen ${money(mg)} (${p.pre ? Math.round(mg / p.pre * 100) : 0}%)`; }
 const nLineas = p => (p.receta || []).filter(l => l.insumoId && l.cant).length;
+function tarjetaDevoluciones(d, t0, t1, tile) {
+  const devs = d.visitas.flatMap(v => v.pedidos.flatMap(p => (p.devs || []).map(x => ({ ...x, mesero: v.meseroId })))).filter(x => x.ts >= t0 && x.ts < t1);
+  const mer = resumenMermas(invD(d), t0, t1);
+  const agrupar = f => { const m = new Map(); for (const x of devs) { const k = f(x), a = m.get(k) || { k, n: 0, monto: 0 }; a.n += x.q; a.monto += x.q * x.pre; m.set(k, a); } return [...m.values()].sort((a, b) => b.n - a.n); };
+  const tabla = (tit, filas) => filas.length ? `<table class="t" style="margin-top:8px"><thead><tr><th>${tit}</th><th class="n">Platos</th><th class="n">No cobrado</th></tr></thead><tbody>${filas.slice(0, 8).map(r => `<tr><td>${esc(r.k)}</td><td class="n">${r.n}</td><td class="n mono">${money(r.monto)}</td></tr>`).join('')}</tbody></table>` : '';
+  const nomStaff = id => d.staff.find(s => s.id === id)?.nombre;
+  return `<div class="card span2" id="an-devs"><h3>Devoluciones y mermas</h3><p class="sub">Platos devueltos (no se cobran) y el costo de los insumos perdidos, por motivo. Sirve para detectar problemas en cocina o en sala.</p>
+    <div class="kpis" style="margin-bottom:8px">${tile('Platos devueltos', sum(devs.map(x => x.q)))}${tile('Monto no cobrado', money(sum(devs.map(x => x.q * x.pre))))}${tile('Costo de mermas', money(mer.costo), 'incluye las registradas en Inventario')}</div>
+    ${devs.length ? `<div class="grid g2">${tabla('Motivo', agrupar(x => x.motivo.replace(/ \(.*\)$/, '')))}${tabla('Plato', agrupar(x => x.nom))}</div>${tabla('Registrado por', agrupar(x => x.usuario || nomStaff(x.mesero) || 'Sin nombre'))}` : '<p class="muted">Sin platos devueltos en este período. Se registran con ↩ en la comanda de la mesa.</p>'}
+    ${mer.porMotivo.length ? `<table class="t" style="margin-top:8px"><thead><tr><th>Merma por motivo</th><th class="n">Registros</th><th class="n">Costo</th></tr></thead><tbody>${mer.porMotivo.slice(0, 10).map(r => `<tr><td>${esc(r.motivo)}</td><td class="n">${r.n}</td><td class="n mono">${money(r.costo)}</td></tr>`).join('')}</tbody></table>` : ''}</div>`;
+}
 function renderAnalitica() {
   const d = D(), [desde, hasta] = rangoFechas(), a = analizar(d, desde, hasta), sec = $('#v-analitica');
   const tile = (l, v, s = '') => `<div class="kpi"><small>${l}</small><b>${v}</b><span>${s}</span></div>`;
@@ -1977,6 +1994,7 @@ function renderAnalitica() {
             + (P.length ? `<table class="t" id="tabla-margen"><thead><tr><th>Producto</th><th class="n">Precio</th><th class="n">Costo</th><th class="n">Margen</th><th class="n">Margen %</th></tr></thead><tbody>
               ${P.map(x => `<tr><td>${esc(x.p.nom)}</td><td class="n mono">${money(x.p.pre)}</td><td class="n mono">${money(x.c)}</td><td class="n mono">${money(x.m)}</td><td class="n mono ${x.mp < 0.6 ? 'inv-bajo' : ''}">${Math.round(x.mp * 100)}%</td></tr>`).join('')}</tbody></table>`
               : '<p class="muted">Agrega recetas en Configuración → Carta para ver el costo y margen de cada producto.</p>'); })()}</div>
+      ${tarjetaDevoluciones(d, tsDe(desde, '00:00'), tsDe(hasta, '00:00') + 86400000, tile)}
     </div>`;
 }
 
@@ -2282,6 +2300,35 @@ const UI = {
     catch (e) { if (e.reintentar) { PAGO.manual = true; if (v) renderPago(v); toast('No pude buscar el RUT ahora. Escribe los datos de la empresa a mano.'); } else toast('⚠️ ' + e.message); } },
   async bolReintentarTodas(el) { el.disabled = true; const n = await Boletas.reintentar(true); const q = Boletas.pendientes(D()).length;
     toast(q ? `Se emitieron ${n}; quedan ${q} pendiente(s)` : `✅ Listo: se emitieron ${n} boleta(s)`); renderCaja(); },
+  devolverAbrir(el) { const v = D().visitas.find(x => x.id === el.dataset.v), p = v?.pedidos.find(x => x.id === el.dataset.p), it = p?.items[+el.dataset.i]; if (!it) return;
+    DEV = { v: v.id, p: p.id, i: +el.dataset.i };
+    const ov = $('#dev-ov'); ov.hidden = false;
+    ov.innerHTML = `<div class="bol" role="dialog" aria-label="Devolver plato" style="text-align:left">
+      <h3 style="text-align:center">↩ Devolver ${esc(it.nom)}</h3>
+      ${it.q > 1 ? `<label class="f">Cantidad<select class="in" id="dev-q">${Array.from({ length: it.q }, (_, k) => `<option value="${k + 1}">${k + 1}</option>`).join('')}</select></label>` : '<input type="hidden" id="dev-q" value="1">'}
+      <div style="font-size:13px;font-weight:700;margin-top:8px">¿Por qué se devuelve?</div>
+      <div class="dev-mot">${MOTIVOS_DEV.map(m => `<label><input type="radio" name="devmot" value="${m}">${m}</label>`).join('')}</div>
+      <input class="in" id="dev-otro" placeholder="Detalle (opcional)" style="width:100%;margin-bottom:10px">
+      <div style="font-size:13px;font-weight:700">¿Qué pasó con el plato?</div>
+      <div class="dev-dest" style="margin-top:6px">
+        <label><input type="radio" name="devdest" value="merma" checked> Se preparó y se botó <span>Los insumos quedan como merma, con su costo y motivo.</span></label>
+        <label><input type="radio" name="devdest" value="stock"> No se alcanzó a preparar <span>Los insumos vuelven al inventario.</span></label></div>
+      <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin:8px 0;cursor:pointer"><input type="checkbox" id="dev-rehacer" style="margin-top:3px"> Preparar uno nuevo (se envía a ${ESTACIONES[p.est || estPed(p)]?.toLowerCase() || 'cocina'} y se cobra solo una vez)</label>
+      <p class="muted" style="font-size:12px;margin:0">El plato devuelto sale de la cuenta y queda registrado a tu nombre.</p>
+      <div class="row" style="margin-top:12px"><button class="btn pri" style="flex:1" data-act="devolverConfirmar">Registrar devolución</button><button class="btn" data-act="devolverCerrar">Cancelar</button></div></div>`; },
+  devolverCerrar() { $('#dev-ov').hidden = true; DEV = null; },
+  devolverConfirmar() { if (!DEV) return; const d = D(), v = d.visitas.find(x => x.id === DEV.v), p = v?.pedidos.find(x => x.id === DEV.p), it = p?.items[DEV.i]; if (!it) return UI.devolverCerrar();
+    const sel = $('#dev-ov [name="devmot"]:checked'); if (!sel) { toast('Elige por qué se devuelve'); return; }
+    const det = $('#dev-otro').value.trim(), motivo = sel.value === 'Otro' ? det || 'Otro' : sel.value + (det ? ` (${det})` : '');
+    const q = Math.min(it.q, Math.max(1, Math.round(+$('#dev-q').value || 1))), destino = $('#dev-ov [name="devdest"]:checked')?.value || 'merma', rehacer = $('#dev-rehacer').checked;
+    const ts = Clock.now(), usuario = quienSoy(), dev = { id: uid(), pid: it.pid, nom: it.nom, pre: it.pre, q, motivo, destino, ts, usuario };
+    invD(d); (p.devs ||= []).push(dev);
+    d.movs.push(...movsDevolucionItem(d, { pid: it.pid, q }, { pedidoId: p.id, devId: dev.id, destino, motivo, ts, usuario }));
+    it.q -= q; if (it.q <= 0) p.items.splice(DEV.i, 1);
+    if (!p.items.length) { p.listo ||= ts; p.entregado ||= ts; }
+    if (rehacer) { const { nota, ...resto } = it, ped = A.pedido(v, [{ ...resto, q, nota: 'Reposición: ' + motivo }], ts); ped.est = p.est || it.est; d.movs.push(...movsVenta(d, ped, usuario, ts)); dev.reposicion = ped.id; }
+    UI.devolverCerrar(); changed(); renderDrawer(true);
+    toast(`↩ ${q}× ${it.nom} devuelto${destino === 'merma' ? ' · registrado como merma' : ' · los insumos volvieron al inventario'}${rehacer ? ' · se envió uno nuevo' : ''}`); },
   async bolAnular(el) { const v = D().visitas.find(x => x.id === el.dataset.v), b = v?.boleta; if (!b?.folio || v.nota || !esAdmin()) return;
     if (!confirm(`¿Anular la ${b.tipo === 33 ? 'factura' : 'boleta'} N° ${b.folio} por ${money(b.total)}? Se emite una nota de crédito que la anula ante el SII.`)) return;
     v.nota = { modo: 'proveedor', tipo: 61, ts: Clock.now(), estado: 'pendiente', items: b.items, neto: b.neto, iva: b.iva, total: b.total,
@@ -2910,7 +2957,7 @@ addEventListener('offline', () => { if (NUBE && Nube.local) Nube.setEstado('offl
 addEventListener('pagehide', () => { if (NUBE) Nube.respaldar(true); });
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost'))
   addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(e => console.warn('Service worker', e)));
-document.addEventListener('keydown', ev => { if (ev.key === 'Escape') { if (!$('#maq-ov').hidden) { if ($('#maq-ov .spin')) return; $('#maq-ov').hidden = true; return; } if (!$('#boleta-ov').hidden) { $('#boleta-ov').hidden = true; return; } if (!$('#receta-ov').hidden) { UI.recCerrar(); return; } cerrarDrawer(); hideTip(); } });
+document.addEventListener('keydown', ev => { if (ev.key === 'Escape') { if (!$('#maq-ov').hidden) { if ($('#maq-ov .spin')) return; $('#maq-ov').hidden = true; return; } if (!$('#boleta-ov').hidden) { $('#boleta-ov').hidden = true; return; } if (!$('#dev-ov').hidden) { UI.devolverCerrar(); return; } if (!$('#receta-ov').hidden) { UI.recCerrar(); return; } cerrarDrawer(); hideTip(); } });
 window.addEventListener('beforeunload', ev => {
   if (NUBE) { if (Nube.pendiente()) { Nube.enviar(); ev.preventDefault(); ev.returnValue = ''; } return; }
   if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; } S.reloj = { sim: Clock.now(), real: Date.now() }; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { } });
