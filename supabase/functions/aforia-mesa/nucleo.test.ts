@@ -234,3 +234,16 @@ Deno.test('atender marca el llamado', async () => {
   const nuevo = (await manejar('llamar', P({ tipo: 'cuenta' }), ctx(db))).body.solicitud.id;
   assert(nuevo !== id, 'atendido el anterior, un llamado nuevo crea otro');
 });
+
+Deno.test('si el pedido se dividió entre cocina y barra, el progreso es el del más atrasado', async () => {
+  const db = base();
+  const id = (await pedir(db, [{ pid: 'p1', q: 1 }, { pid: 'p2', q: 1 }])).body.solicitud.id;
+  Object.assign(db.solicitudes[0], { estado: 'confirmada', pedidoId: 'pq' });
+  db.pedidos.push({ id: 'pq', visitaId: 'v1', listo: 50, entregado: 60 }, { id: 'pq_2', visitaId: 'v1', listo: null, entregado: null }, { id: 'pqx', visitaId: 'v1', listo: null });
+  assertEquals((await manejar('estado', P(), ctx(db))).body.solicitudes[0].progreso, 'preparacion');
+  db.pedidos[1].listo = 70;
+  assertEquals((await manejar('estado', P(), ctx(db))).body.solicitudes[0].progreso, 'listo');
+  db.pedidos[1].entregado = 80;
+  assertEquals((await manejar('estado', P(), ctx(db))).body.solicitudes[0].progreso, 'servido');
+  assert(id);
+});

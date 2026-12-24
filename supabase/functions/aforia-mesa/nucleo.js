@@ -21,8 +21,9 @@ const falla = (...a) => { throw new Falla(no(...a)); };
 function vistaPublica(s, pedidos = []) {
   let progreso = { pendiente: 'esperando', cancelada: 'cancelado', rechazada: 'rechazado', atendida: 'atendido' }[s.estado];
   if (s.estado === 'confirmada') {
-    const p = pedidos.find(x => x.id === s.pedidoId);
-    progreso = !p ? 'confirmado' : p.entregado ? 'servido' : p.listo ? 'listo' : 'preparacion';
+    // Al confirmar, la app puede dividirlo por estación: <pedidoId> y <pedidoId>_2, _3… Manda el más atrasado.
+    const ps = pedidos.filter(x => x.id === s.pedidoId || String(x.id).startsWith(s.pedidoId + '_'));
+    progreso = !ps.length ? 'confirmado' : ps.every(p => p.entregado) ? 'servido' : ps.every(p => p.listo) ? 'listo' : 'preparacion';
   }
   const { dispositivo, por, ...resto } = s;
   return { ...resto, progreso };
