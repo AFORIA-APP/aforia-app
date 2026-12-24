@@ -10,9 +10,12 @@ export async function sentarMesa(p, nombre = 'Mesa QR', pax = 2) {
     return d.mesas.find(m => m.forma !== 'barra' && m.cap >= 2 && !ocup.has(m.id)).id; });
   await p.evaluate(id => SMR.abrirMesa(id), id); await p.waitForTimeout(300);
   await p.fill('#dr-pax', String(pax)); await p.fill('#dr-nombre', nombre); await p.click('[data-act="sentar"]'); await p.waitForTimeout(400);
+  await sincronizado(p);
   return p.evaluate(({ id, nombre }) => { const d = SMR.S().sedes[SMR.S().sede], v = d.visitas.find(x => x.nombre === nombre);
     return { l: SMR.Nube.local.id, m: id, codigo: v.codigo, visitaId: v.id, prod: d.carta.filter(x => x.activo !== false).map(x => x.id) }; }, { id, nombre });
 }
+// Espera a que la app suba sus cambios a la base (simulada), para que el celular vea la mesa abierta.
+export const sincronizado = p => p.waitForFunction(() => !SMR.Nube.pendiente() && !/Guardando/.test(document.querySelector('#sync-st')?.textContent || ''), null, { timeout: 5000 });
 export async function preparar() {
   const app = await abrirApp({ nube: true });
   await registrarYCrearLocal(app.page);
@@ -58,7 +61,7 @@ test('las solicitudes nunca se suben desde la app', async () => {
   const { page: p, cel, errores, cerrar } = await preparar();
   try {
     const info = await sentarMesa(p);
-    await pedirDesdeCelular(cel, info, [{ pid: info.prod[0], q: 1 }]);
+    assert.equal((await pedirDesdeCelular(cel, info, [{ pid: info.prod[0], q: 1 }])).status, 200);
     await p.waitForSelector('#qr-aviso:not([hidden])', { timeout: 3000 });
     await p.evaluate(() => { const d = SMR.S().sedes[SMR.S().sede]; d.solicitudes[0].estado = 'confirmada'; SMR.changed(); });
     await p.waitForTimeout(1500);
