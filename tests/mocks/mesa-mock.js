@@ -2,7 +2,8 @@
 // simulada en localStorage.MOCK_DB, que comparten todas las pestañas del contexto. Estado en window.__mesa.
 (() => {
   const K = 'MOCK_DB';
-  const leer = () => JSON.parse(localStorage.getItem(K) || 'null') || { tables: {}, users: [] };
+  const KS = 'MOCK_DB_SOL';
+  const leer = () => { const db = JSON.parse(localStorage.getItem(K) || 'null') || { tables: {}, users: [] }; db.tables.solicitudes = JSON.parse(localStorage.getItem(KS) || '[]'); return db; };
   const err = (status, body) => ({ data: null, error: { message: 'Edge Function returned a non-2xx status code', context: { status, json: async () => body } } });
   let nucleo;
   window.__mesa = { calls: [] };
@@ -13,7 +14,7 @@
     window.__mesa.calls.push(accion);
     const filas = t => (leer().tables[t] || []).filter(r => r.local_id === p.l);
     const datos = t => filas(t).map(r => r.data);
-    const escribir = (fn) => { const db = leer(); db.tables.solicitudes ??= []; const r = fn(db.tables.solicitudes); localStorage.setItem(K, JSON.stringify(db)); window.__mockSync?.(); return r; };
+    const escribir = (fn) => { const t = JSON.parse(localStorage.getItem(KS) || '[]'); const r = fn(t); localStorage.setItem(KS, JSON.stringify(t)); window.__mockSync?.(); return r; };
     const user = JSON.parse(sessionStorage.getItem('MOCK_USER') || 'null'), db0 = leer();
     const loc = (db0.tables.locales || []).find(x => x.id === p.l);
     const rol = user && loc ? (db0.tables.miembros || []).find(x => x.user_id === user.id && x.negocio_id === loc.negocio_id)?.rol ?? null : null;

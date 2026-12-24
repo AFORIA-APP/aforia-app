@@ -1,9 +1,12 @@
 (() => {
   const K = 'MOCK_DB';
   const db = JSON.parse(localStorage.getItem(K) || 'null') || { tables: {}, users: [] };
-  const persist = () => localStorage.setItem(K, JSON.stringify(db));
+  // Las solicitudes del QR van en su propia clave: las escribe otra pestaña (la función simulada) y así
+  // una pestaña con una copia vieja de MOCK_DB no las pisa al guardar lo suyo.
+  const KS = 'MOCK_DB_SOL', leerSol = () => JSON.parse(localStorage.getItem(KS) || '[]');
+  const persist = () => { const { solicitudes, ...resto } = db.tables; localStorage.setItem(K, JSON.stringify({ ...db, tables: resto })); };
   // Varias pestañas del mismo navegador comparten la "base de datos": se relee antes de cada operación.
-  const recargar = () => { const x = JSON.parse(localStorage.getItem(K) || 'null'); if (x) { db.tables = x.tables; db.users = x.users; } };
+  const recargar = () => { const x = JSON.parse(localStorage.getItem(K) || 'null'); if (x) { db.tables = x.tables; db.users = x.users; } db.tables.solicitudes = leerSol(); };
   // Sin red simulada: cada pestaña marca sessionStorage.MOCK_OFFLINE = '1'. Devuelve el mismo error que supabase-js.
   const sinRed = () => sessionStorage.getItem('MOCK_OFFLINE') === '1';
   const errRed = () => ({ data: null, error: { message: 'TypeError: Failed to fetch', details: '', hint: '', code: '' } });
@@ -24,7 +27,7 @@
       vistos.set(t, ahora);
     }
   };
-  window.addEventListener('storage', e => { if (e.key === K) window.__mockSync(); });
+  window.addEventListener('storage', e => { if (e.key === KS) window.__mockSync(); });
   let user = JSON.parse(sessionStorage.getItem('MOCK_USER') || 'null');
   const rid = () => crypto.randomUUID();
   class Q {
