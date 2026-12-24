@@ -18,6 +18,7 @@ export async function abrirApp({ nube = false, offline = false, ruta = 'SMR.html
   const ctx = await browser.newContext({ viewport: { width: 1300, height: 800 } });
   if (nube) {
     await ctx.addInitScript({ path: join(MOCKS, 'boletas-mock.js') });
+    await ctx.addInitScript({ path: join(MOCKS, 'mesa-mock.js') });
     await ctx.addInitScript({ path: join(MOCKS, 'mercadopago-mock.js') });
     await ctx.addInitScript({ path: join(MOCKS, 'supabase-mock.js') });
   }
@@ -54,3 +55,10 @@ export async function sentarYPedir(page, nombre, { cuenta = true } = {}) {
   return id;
 }
 export const visita = (page, nombre) => page.evaluate(n => SMR.S().sedes[SMR.S().sede].visitas.find(x => x.nombre === n), nombre);
+
+// Una pestaña "celular" en el mismo contexto (comparte la base simulada). Llama a la función del QR como el cliente.
+export async function celular(ctx, url, ruta = 'tests/vacia.html') {
+  const page = await ctx.newPage(); await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto(`${url}/${ruta}`); return page;
+}
+export const mesaFn = (page, body) => page.evaluate(async b => { const r = await window.__mesaFn(b); return r.error ? { status: r.error.context.status, ...(await r.error.context.json()) } : { status: 200, ...r.data }; }, body);

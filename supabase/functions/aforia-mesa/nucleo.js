@@ -89,7 +89,7 @@ const PUBLICAS = {
     const { insumos, movs } = await ctx.inventario(p.l), d = { carta: productos, insumos, movs }, stock = stockMap(d);
     return ok({
       local: { nombre: local.nombre, noche: local.config?.estilo === 'noche' },
-      mesa: { nombre: mesa.nombre || `Mesa ${mesa.nro ?? ''}`.trim() },
+      mesa: { nombre: mesa.nombre || `${mesa.forma === 'barra' ? 'Barra' : 'Mesa'} ${mesa.nro ?? ''}`.trim() },
       abierta: !!visita, pideCodigo,
       productos: productos.map(x => ({ id: x.id, nom: x.nom, cat: x.cat, pre: +x.pre || 0, agotado: faltantes(d, x, 1, stock).length > 0 })),
     });
@@ -133,8 +133,50 @@ const PUBLICAS = {
   },
 };
 
+// Acciones del equipo del local: exigen sesión con un rol de Sala. `l` es el local.
+async function delLocal(p, ctx, tipos) {
+  const s = await ctx.solicitud(p.l, String(p.id ?? ''));
+  if (!s) falla(404, 'Solicitud no encontrada');
+  if (!tipos.includes(s.tipo)) falla(400, 'Esta acción no corresponde a este tipo de solicitud');
+  return s;
+}
+const EQUIPO = {
+  async resolver(p, ctx) {
+    const s = await delLocal(p, ctx, ['pedido']);
+    if (!['confirmar', 'rechazar'].includes(p.decision)) falla(400, 'Decisión no válida');
+    if (s.estado !== 'pendiente') falla(409, 'Ya fue resuelta', { solicitud: s });
+    if (+p.version !== s.version) falla(409, 'El cliente cambió su pedido', { solicitud: s });
+    const base = { ...s, version: s.version + 1, resuelta: ctx.ahora(), por: ctx.usuario || null };
+    let nuevo;
+    if (p.decision === 'rechazar') {
+      const motivo = texto(p.motivo, 100); if (!motivo) falla(400, 'Indica el motivo del rechazo');
+      nuevo = { ...base, estado: 'rechazada', motivo };
+    } else {
+      const pedidoId = texto(p.pedidoId, 64); if (!pedidoId) falla(400, 'Falta el identificador del pedido');
+      nuevo = { ...base, estado: 'confirmada', pedidoId };
+      if (Array.isArray(p.items)) {
+        const items = armarItems(p.items, await ctx.productos(p.l)), clave = xs => JSON.stringify(xs.map(i => [i.pid, i.q, i.nota || '']));
+        if (clave(items) !== clave(s.items)) Object.assign(nuevo, { items, ajustada: true });
+      }
+    }
+    if (!(await ctx.guardarSi(p.l, nuevo, s.version))) falla(409, 'El cliente cambió su pedido', { solicitud: await ctx.solicitud(p.l, s.id) });
+    return ok({ solicitud: nuevo });
+  },
+  async atender(p, ctx) {
+    const s = await delLocal(p, ctx, TIPOS_LLAMADO);
+    if (s.estado !== 'pendiente') return ok({ solicitud: s });
+    const nuevo = { ...s, estado: 'atendida', version: s.version + 1, resuelta: ctx.ahora(), por: ctx.usuario || null };
+    if (!(await ctx.guardarSi(p.l, nuevo, s.version))) return ok({ solicitud: await ctx.solicitud(p.l, s.id) });
+    return ok({ solicitud: nuevo });
+  },
+};
+
 export async function manejar(accion, p = {}, ctx) {
   try {
+    if (EQUIPO[accion]) {
+      if (!ROLES_SALA.includes(ctx.rol)) return no(403, 'No perteneces a este local');
+      return await EQUIPO[accion](p, ctx);
+    }
     const f = PUBLICAS[accion];
     if (!f) return no(400, 'Acción desconocida');
     if (!(await ctx.limitar(`disp:${texto(p.disp, 64) || 'sin'}`, 60, 60))) return no(429, 'Vas muy rápido; espera unos segundos', { codigo: 'limite' });

@@ -32,6 +32,7 @@ function ctx(db: Db, rol: string | null = null) {
     guardar: async (_l: string, s: any) => { const i = db.solicitudes.findIndex((x: any) => x.id === s.id); if (i >= 0) db.solicitudes[i] = s; else db.solicitudes.push(s); },
     guardarSi: async (_l: string, s: any, prev: number) => { const i = db.solicitudes.findIndex((x: any) => x.id === s.id); if (i < 0 || db.solicitudes[i].version !== prev) return false; db.solicitudes[i] = s; return true; },
     pedidos: async (_l: string, vid: string) => db.pedidos.filter((p: any) => p.visitaId === vid),
+    solicitud: async (_l: string, id: string) => db.solicitudes.find((x: any) => x.id === id) ?? null,
   };
 }
 const P = (extra: Record<string, unknown> = {}) => ({ l: L, m: M, disp: 'cel-A', codigo: '4821', ...extra });
@@ -164,4 +165,72 @@ Deno.test('estado muestra el progreso desde el pedido', async () => {
   assertEquals((await manejar('estado', P(), ctx(db))).body.solicitudes[0].progreso, 'servido');
   db.solicitudes.find((s: any) => s.id === id2).estado = 'rechazada';
   assertEquals((await manejar('estado', P(), ctx(db))).body.solicitudes[1].progreso, 'rechazado');
+});
+
+const EQ = (extra: Record<string, unknown> = {}) => ({ l: L, ...extra });
+async function conSolicitud() {
+  const db = base();
+  const id = (await pedir(db, [{ pid: 'p1', q: 2 }])).body.solicitud.id;
+  return { db, id };
+}
+
+Deno.test('resolver con versión vieja responde 409 con la solicitud nueva', async () => {
+  const { db, id } = await conSolicitud(); db.t += 10_000;
+  await manejar('editar', P({ id, version: 1, items: [{ pid: 'p1', q: 3 }] }), ctx(db));
+  const r = await manejar('resolver', EQ({ id, version: 1, decision: 'confirmar', pedidoId: 'ped9' }), ctx(db, 'mesero'));
+  assertEquals([r.status, r.body.error], [409, 'El cliente cambió su pedido']);
+  assertEquals([r.body.solicitud.version, r.body.solicitud.items[0].q], [2, 3]);
+  assertEquals(db.solicitudes[0].estado, 'pendiente');
+});
+
+Deno.test('confirmar guarda quién y cuándo, y con ítems ajustados recalcula precios', async () => {
+  const { db, id } = await conSolicitud(); db.t = 2_000_000;
+  const r = await manejar('resolver', EQ({ id, version: 1, decision: 'confirmar', pedidoId: 'ped1' }), ctx(db, 'mesero'));
+  assertEquals(r.status, 200);
+  assertEquals([db.solicitudes[0].estado, db.solicitudes[0].por, db.solicitudes[0].resuelta, db.solicitudes[0].pedidoId, db.solicitudes[0].version], ['confirmada', 'garzon@test.cl', 2_000_000, 'ped1', 2]);
+  assertEquals(db.solicitudes[0].ajustada, undefined);
+  const otra = await conSolicitud();
+  const r2 = await manejar('resolver', EQ({ id: otra.id, version: 1, decision: 'confirmar', pedidoId: 'ped2', items: [{ pid: 'p1', q: 1, pre: 1 }, { pid: 'p2', q: 1 }] }), ctx(otra.db, 'cajero'));
+  assertEquals(r2.status, 200);
+  const s = otra.db.solicitudes[0];
+  assertEquals(s.items.map((i: any) => [i.pid, i.q, i.pre]), [['p1', 1, 5900], ['p2', 1, 12000]]); assertEquals(s.ajustada, true);
+  const r3 = await manejar('resolver', EQ({ id: otra.id, version: 2, decision: 'confirmar', pedidoId: 'x' }), ctx(otra.db, 'cajero'));
+  assertEquals([r3.status, r3.body.error], [409, 'Ya fue resuelta']);
+});
+
+Deno.test('confirmar sin pedidoId o con decisión desconocida da 400', async () => {
+  const { db, id } = await conSolicitud();
+  assertEquals((await manejar('resolver', EQ({ id, version: 1, decision: 'confirmar' }), ctx(db, 'mesero'))).status, 400);
+  assertEquals((await manejar('resolver', EQ({ id, version: 1, decision: 'quizas', pedidoId: 'x' }), ctx(db, 'mesero'))).status, 400);
+  assertEquals((await manejar('resolver', EQ({ id: 'nada', version: 1, decision: 'rechazar', motivo: 'x' }), ctx(db, 'mesero'))).status, 404);
+});
+
+Deno.test('rechazar exige motivo', async () => {
+  const { db, id } = await conSolicitud();
+  assertEquals((await manejar('resolver', EQ({ id, version: 1, decision: 'rechazar' }), ctx(db, 'mesero'))).status, 400);
+  const r = await manejar('resolver', EQ({ id, version: 1, decision: 'rechazar', motivo: 'Pedido duplicado' }), ctx(db, 'mesero'));
+  assertEquals(r.status, 200); assertEquals([db.solicitudes[0].estado, db.solicitudes[0].motivo], ['rechazada', 'Pedido duplicado']);
+  const e = await manejar('estado', P(), ctx(db));
+  assertEquals([e.body.solicitudes[0].progreso, e.body.solicitudes[0].motivo], ['rechazado', 'Pedido duplicado']);
+});
+
+Deno.test('un usuario sin rol de Sala no puede resolver', async () => {
+  const { db, id } = await conSolicitud();
+  for (const rol of [null, 'cocina', 'otro']) {
+    const r = await manejar('resolver', EQ({ id, version: 1, decision: 'rechazar', motivo: 'x' }), ctx(db, rol));
+    assertEquals([r.status, r.body.error], [403, 'No perteneces a este local']);
+  }
+  assertEquals(db.solicitudes[0].estado, 'pendiente');
+});
+
+Deno.test('atender marca el llamado', async () => {
+  const db = base();
+  const id = (await manejar('llamar', P({ tipo: 'cuenta' }), ctx(db))).body.solicitud.id;
+  const r = await manejar('atender', EQ({ id }), ctx(db, 'anfitrion'));
+  assertEquals(r.status, 200); assertEquals([db.solicitudes[0].estado, db.solicitudes[0].por], ['atendida', 'garzon@test.cl']);
+  assertEquals((await manejar('atender', EQ({ id }), ctx(db, 'anfitrion'))).status, 200);
+  const ped = (await pedir(db, [{ pid: 'p1', q: 1 }])).body.solicitud.id;
+  assertEquals((await manejar('atender', EQ({ id: ped }), ctx(db, 'anfitrion'))).status, 400);
+  const nuevo = (await manejar('llamar', P({ tipo: 'cuenta' }), ctx(db))).body.solicitud.id;
+  assert(nuevo !== id, 'atendido el anterior, un llamado nuevo crea otro');
 });

@@ -13,6 +13,18 @@
   const chans = [];
   const emit = (t, ev, row, old) => chans.forEach(c => c.hs.filter(h => h.table === t).forEach(h => setTimeout(() => h.cb({ eventType: ev, new: row || {}, old: old || {} }), 5)));
   window.__mockCalls = []; window.__mockDb = db; window.__mockPersist = () => persist();
+  // Tiempo real entre pestañas: lo que escribe otra pestaña (la función simulada del QR) llega como evento.
+  const CRUZADAS = ['solicitudes'], vistos = new Map();
+  const huella = (t, r) => keyOf(t, r);
+  window.__mockSync = () => {
+    recargar();
+    for (const t of CRUZADAS) {
+      const antes = vistos.get(t) || new Map(), ahora = new Map();
+      for (const r of T(t)) { const k = huella(t, r), j = JSON.stringify(r); ahora.set(k, j); if (antes.get(k) !== j) emit(t, antes.has(k) ? 'UPDATE' : 'INSERT', JSON.parse(j)); }
+      vistos.set(t, ahora);
+    }
+  };
+  window.addEventListener('storage', e => { if (e.key === K) window.__mockSync(); });
   let user = JSON.parse(sessionStorage.getItem('MOCK_USER') || 'null');
   const rid = () => crypto.randomUUID();
   class Q {
