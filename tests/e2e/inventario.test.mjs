@@ -1,6 +1,6 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { abrirApp, cerrarServidor } from '../lib.mjs';
+import { abrirApp, cerrarServidor, registrarYCrearLocal } from '../lib.mjs';
 after(cerrarServidor);
 
 // Local Bar Piso 21 (modo local): carga 'pisco' con la compra indicada y da receta al Pisco sour.
@@ -57,5 +57,100 @@ test('avisa una vez cuando un insumo queda bajo el mínimo', async () => {
     await p.click('#cart-prods .prod:has-text("Pisco sour")'); await p.click('#cart-prods .prod:has-text("Pisco sour")');
     await p.click('[data-act="enviarPedido"]'); await p.waitForTimeout(200);
     assert.match(await p.locator('#toast').textContent(), /Queda poco: Pisco/);
+  } finally { await cerrar(); }
+});
+
+async function crearPiscoConCompra(p) {
+  await p.click('[data-v="inventario"]'); await p.waitForTimeout(200);
+  await p.fill('#ins-nom', 'Pisco'); await p.selectOption('#ins-uni', 'l'); await p.fill('#ins-min', '0,5'); await p.click('[data-act="insAdd"]'); await p.waitForTimeout(150);
+  await p.selectOption('#mov-tipo', 'compra'); await p.selectOption('#mov-ins', { label: 'Pisco' });
+  await p.fill('#mov-cant', '2'); await p.fill('#mov-costo', '24000'); await p.click('[data-act="movAdd"]'); await p.waitForTimeout(150);
+}
+
+test('crear insumo, registrar compra con costo y ver el costo del plato', async () => {
+  const { page: p, errores, cerrar } = await abrirApp();
+  try {
+    await p.click('[data-s="piso21"]'); await p.waitForTimeout(3000);
+    await crearPiscoConCompra(p);
+    const fila = p.locator('#inv-tabla tr:has-text("Pisco")');
+    assert.match(await fila.innerText(), /\$12\.000/);
+    assert.match(await fila.innerText(), /\b2\b/);
+    await p.click('[data-v="config"]'); await p.waitForTimeout(200);
+    const id = await p.evaluate(() => SMR.S().sedes.piso21.carta.find(x => x.nom === 'Pisco sour').id);
+    await p.click(`[data-act="recetaAbrir"][data-id="${id}"]`); await p.waitForTimeout(150);
+    await p.click('[data-act="recLinea"]'); await p.selectOption('#receta-ov .rec-ins >> nth=0', { label: 'Pisco (l)' });
+    await p.fill('#receta-ov .rec-cant >> nth=0', '0,09'); await p.locator('#receta-ov .rec-cant >> nth=0').dispatchEvent('change'); await p.waitForTimeout(150);
+    assert.match(await p.locator('#rec-costo').innerText(), /\$1\.080/);
+    assert.deepEqual(await p.evaluate(id => SMR.S().sedes.piso21.carta.find(x => x.id === id).receta.map(l => l.cant), id), [0.09]);
+    await p.keyboard.press('Escape');
+    assert.match(await p.locator(`[data-act="recetaAbrir"][data-id="${id}"]`).innerText(), /1 insumo/);
+    assert.deepEqual(errores, []);
+  } finally { await cerrar(); }
+});
+
+test('conteo físico crea ajustes', async () => {
+  const { page: p, errores, cerrar } = await abrirApp();
+  try {
+    await p.click('[data-s="piso21"]'); await p.waitForTimeout(3000);
+    await crearPiscoConCompra(p);
+    await p.click('[data-act="conteo"]'); await p.waitForTimeout(100);
+    await p.fill('#inv-tabla .conteo-in >> nth=0', '1,7'); await p.click('[data-act="conteoGuardar"]'); await p.waitForTimeout(150);
+    const aj = await p.evaluate(() => SMR.S().sedes.piso21.movs.filter(m => m.tipo === 'ajuste').map(m => [m.cant, m.motivo]));
+    assert.deepEqual(aj, [[-0.3, 'Conteo físico']]);
+    assert.match(await p.locator('#inv-tabla tr:has-text("Pisco")').innerText(), /1,7/);
+    assert.deepEqual(errores, []);
+  } finally { await cerrar(); }
+});
+
+test('analítica muestra margen', async () => {
+  const { page: p, errores, cerrar } = await abrirApp();
+  try {
+    await preparar(p, 2);
+    await p.evaluate(() => { const d = SMR.S().sedes.piso21; d.insumos[0].costo = 12000; d.carta.find(x => x.nom === 'Pisco sour').pre = 5900; SMR.changed(); });
+    await sentarConCarta(p, 'Mesa Margen');
+    await p.click('#cart-prods .prod:has-text("Pisco sour")'); await p.click('#cart-prods .prod:has-text("Pisco sour")');
+    await p.click('[data-act="enviarPedido"]'); await p.waitForTimeout(200);
+    await p.keyboard.press('Escape'); await p.click('[data-v="analitica"]'); await p.waitForTimeout(500);
+    const fila = await p.locator('#tabla-margen tr:has-text("Pisco sour")').innerText();
+    assert.match(fila, /\$1\.080/); assert.match(fila, /\$4\.820/); assert.match(fila, /82%/);
+    assert.match(await p.locator('#v-analitica').innerText(), /Costos y márgenes/);
+    assert.deepEqual(errores, []);
+  } finally { await cerrar(); }
+});
+
+test('el cajero ve inventario pero no puede crear insumos', async () => {
+  const { page: p, errores, cerrar } = await abrirApp({ nube: true });
+  try {
+    await registrarYCrearLocal(p); await p.waitForTimeout(1500);
+    await p.evaluate(() => { const db = window.__mockDb, n = db.tables.negocios[0];
+      db.tables.miembros.push({ negocio_id: n.id, user_id: 'u-caja@test.cl', rol: 'cajero', email: 'caja@test.cl', creado: new Date().toISOString() });
+      window.__mockPersist(); sessionStorage.removeItem('MOCK_USER'); });
+    await p.reload(); await p.waitForTimeout(600);
+    await p.fill('input[name=email]', 'caja@test.cl'); await p.fill('input[name=clave]', 'secreta123'); await p.click('[data-act="login"]'); await p.waitForTimeout(500);
+    await p.click('[data-act="sede"]'); await p.waitForTimeout(2500);
+    const nav = await p.evaluate(() => [...document.querySelectorAll('.nv')].filter(b => !b.hidden).map(b => b.dataset.v));
+    assert.ok(nav.includes('inventario'));
+    await p.click('[data-v="inventario"]'); await p.waitForTimeout(200);
+    assert.equal(await p.locator('[data-act="insAdd"]').count(), 0);
+    assert.equal(await p.locator('[data-act="movAdd"]').count(), 1, 'sí puede registrar movimientos');
+    assert.deepEqual(errores, []);
+  } finally { await cerrar(); }
+});
+
+test('una receta con un insumo eliminado muestra "insumo eliminado" y no se cae', async () => {
+  const { page: p, errores, cerrar } = await abrirApp();
+  try {
+    await preparar(p, 1);
+    const id = await p.evaluate(() => { const d = SMR.S().sedes.piso21; d.insumos = []; SMR.changed(); return d.carta.find(x => x.nom === 'Pisco sour').id; });
+    await p.click('[data-v="inventario"]'); await p.waitForTimeout(150);
+    assert.match(await p.locator('#v-inventario').innerText(), /insumo eliminado/, 'el historial conserva el movimiento');
+    await p.click('[data-v="config"]'); await p.waitForTimeout(150);
+    await p.click(`[data-act="recetaAbrir"][data-id="${id}"]`); await p.waitForTimeout(150);
+    assert.match(await p.locator('#receta-ov').innerText(), /insumo eliminado/);
+    assert.match(await p.locator('#rec-costo').innerText(), /Costo \$0/);
+    await p.click('[data-act="recCerrar"]');
+    await sentarConCarta(p, 'Mesa Sin Insumo'); await p.click('#cart-prods .prod:has-text("Pisco sour")'); await p.click('[data-act="enviarPedido"]'); await p.waitForTimeout(200);
+    assert.equal(await p.evaluate(() => SMR.S().sedes.piso21.movs.filter(m => m.tipo === 'venta').length), 0);
+    assert.deepEqual(errores, []);
   } finally { await cerrar(); }
 });
