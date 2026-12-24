@@ -623,31 +623,34 @@ const Boletas = {
   doc(b) { return { tipo: b.tipo, fecha: fechaDe(b.ts), items: b.items, neto: b.neto, iva: b.iva, total: b.total,
     ...(b.receptor ? { receptor: b.receptor } : {}), ...(b.referencia ? { referencia: b.referencia } : {}), ...(b.correo ? { correo: b.correo } : {}) }; },
   // Emite el documento pendiente de una visita. Nunca lanza: si falla, queda pendiente con el motivo.
-  async emitir(v0, { silencio = false } = {}) {
-    const id = v0.id, buscar = () => D().visitas.find(x => x.id === id) || v0, b0 = buscar().boleta;
-    if (!b0 || b0.modo !== 'proveedor' || b0.estado === 'emitida' || Boletas.enCurso.has(id)) return false;
-    Boletas.enCurso.add(id); Boletas.repintar(id);
+  // campo: 'boleta' (boleta o factura de la venta) o 'nota' (nota de crédito que la anula).
+  async emitir(v0, { silencio = false, campo = 'boleta' } = {}) {
+    const id = v0.id, clave = id + ':' + campo, buscar = () => D().visitas.find(x => x.id === id) || v0, b0 = buscar()[campo];
+    if (!b0 || b0.modo !== 'proveedor' || b0.estado === 'emitida' || Boletas.enCurso.has(clave)) return false;
+    Boletas.enCurso.add(clave); Boletas.repintar(id);
     let ok = false;
     try {
       const r = await Boletas.fn('emitir', { doc: Boletas.doc(b0), llave: `${id}-${b0.tipo}` });
-      const b = buscar().boleta; Object.assign(b, { folio: r.folio, token: r.token, prueba: !!r.prueba, estado: 'emitida' }); delete b.error; delete b.reintentar;
-      if (r.pdf) Boletas.pdfs.set(id, r.pdf); ok = true;
+      const b = buscar()[campo]; Object.assign(b, { folio: r.folio, token: r.token, prueba: !!r.prueba, estado: 'emitida' }); delete b.error; delete b.reintentar;
+      if (r.pdf) Boletas.pdfs.set(clave, r.pdf); ok = true;
     } catch (e) {
-      const b = buscar().boleta; if (b) Object.assign(b, { estado: 'pendiente', error: e.message, reintentar: e.reintentar !== false, intentos: (b.intentos || 0) + 1 });
-      if (!silencio) toast(`⏳ La boleta quedó pendiente: ${e.message}${e.reintentar !== false ? '' : '. Revísala en Caja'}. El pago ya está registrado.`);
-    } finally { Boletas.enCurso.delete(id); }
+      const b = buscar()[campo]; if (b) Object.assign(b, { estado: 'pendiente', error: e.message, reintentar: e.reintentar !== false, intentos: (b.intentos || 0) + 1 });
+      if (!silencio) toast(campo === 'nota' ? `⏳ La nota de crédito quedó pendiente: ${e.message}` : `⏳ La boleta quedó pendiente: ${e.message}${e.reintentar !== false ? '' : '. Revísala en Caja'}. El pago ya está registrado.`);
+    } finally { Boletas.enCurso.delete(clave); }
     changed(); Boletas.repintar(id); return ok;
   },
-  pendientes: d => (d.visitas || []).filter(v => v.boleta?.modo === 'proveedor' && v.boleta.estado !== 'emitida'),
+  pend: x => x?.modo === 'proveedor' && x.estado !== 'emitida',
+  // Documentos por emitir: [{ v, campo, doc }]. Una visita puede tener la boleta y su nota de crédito.
+  pendientes: d => (d.visitas || []).flatMap(v => ['boleta', 'nota'].filter(c => Boletas.pend(v[c])).map(campo => ({ v, campo, doc: v[campo] }))),
   // Reintenta las pendientes una por una (OpenFactura acepta 3 consultas por segundo).
   // todas=false: solo las que fallaron por algo pasajero (red, proveedor ocupado), como hacen los reintentos automáticos.
   async reintentar(todas = true) {
     if (Boletas.corriendo || !NUBE || !Nube.sb || !S.sede) return 0;
     Boletas.corriendo = true; let n = 0;
-    try { for (const v of Boletas.pendientes(D())) {
-      if (!todas && v.boleta.reintentar === false) continue;
+    try { for (const { v, campo, doc } of Boletas.pendientes(D())) {
+      if (!todas && doc.reintentar === false) continue;
       if (navigator.onLine === false) break;
-      if (await Boletas.emitir(v, { silencio: true })) n++;
+      if (await Boletas.emitir(v, { silencio: true, campo })) n++;
       await espera(400);
     } } finally { Boletas.corriendo = false; }
     if (n && $('#v-caja') && !$('#v-caja').hidden) renderCaja();
@@ -687,7 +690,7 @@ function textoBoleta(d, v) {
 function verBoleta(v) {
   const d = D(), b = v.boleta; if (!b) return;
   const e = emisorDe(d, b), ov = $('#boleta-ov'); ov.hidden = false; Boletas.ovId = v.id;
-  const pend = b.modo === 'proveedor' && b.estado !== 'emitida', enviando = Boletas.enCurso.has(v.id);
+  const pend = b.modo === 'proveedor' && b.estado !== 'emitida', enviando = Boletas.enCurso.has(v.id + ':boleta'), n = v.nota;
   const aviso = b.modo === 'prueba' ? '<div class="bol-prueba">MODO PRUEBA · sin validez tributaria</div>'
     : b.prueba ? '<div class="bol-prueba">PRUEBA · emitida en el ambiente de pruebas del proveedor, no va al SII</div>'
     : b.modo === 'externo' ? '<div class="bol-prueba" style="background:#e0f2fe;color:#075985">Emitida en otro sistema · Aforia solo registra el N°</div>' : '';
@@ -710,6 +713,9 @@ function verBoleta(v) {
       <tr><td>Medio de pago</td><td class="n">${esc(b.metodo || '')}</td></tr></table>
     ${b.correo && b.modo === 'proveedor' ? `<p class="muted" style="font-size:12px;margin:8px 0 0">${b.estado === 'emitida' ? '📧 Enviada' : '📧 Se enviará'} por correo a <b>${esc(b.correo)}</b>.</p>` : ''}
     ${b.token ? `<button class="btn" style="width:100%;margin-top:10px" data-act="bolPdf" data-v="${v.id}">⬇ Descargar PDF</button>` : ''}
+    ${n ? `<div class="bol-pend" style="${n.estado === 'emitida' ? 'background:#fef2f2;color:#991b1b' : ''}">${n.estado === 'emitida' ? `🚫 Anulada con nota de crédito N° ${n.folio}${n.prueba ? ' (PRUEBA)' : ''} · ${fts(n.ts)}`
+        : Boletas.enCurso.has(v.id + ':nota') ? '⏳ Emitiendo la nota de crédito…' : `⏳ Nota de crédito pendiente: ${esc(n.error || 'en cola')}. <button class="btn sm" data-act="bolAnularReintentar" data-v="${v.id}">Reintentar</button>`}</div>`
+      : b.modo === 'proveedor' && b.estado === 'emitida' && esAdmin() ? `<button class="btn sm dng" style="width:100%;margin-top:8px" data-act="bolAnular" data-v="${v.id}">Anular ${b.tipo === 33 ? 'factura' : 'boleta'} con nota de crédito</button>` : ''}
     <label class="f" style="margin-top:12px">Enviar al cliente<input class="in" id="bol-dest" placeholder="Correo o WhatsApp (+569…)" value="${esc(b.enviada || '')}"></label>
     <div class="row" style="margin-top:10px"><button class="btn pri" style="flex:1" data-act="bolEnviar" data-v="${v.id}">📲 Enviar</button><button class="btn" data-act="bolCerrar">Cerrar</button></div>
   </div>`;
@@ -1665,8 +1671,17 @@ function tarjetaPendientes(d) {
   const P = Boletas.pendientes(d); if (!P.length) return '';
   return `<div class="card" id="bol-pendientes" style="margin-bottom:16px;border-color:#fdba74"><div class="row" style="justify-content:space-between"><h3>⏳ Boletas pendientes de emitir (${P.length})</h3><button class="btn sm pri" data-act="bolReintentarTodas">Reintentar todas</button></div>
     <p class="sub">El pago de estas cuentas ya está registrado. Las que fallaron por internet o por el proveedor se reintentan solas cada pocos minutos.</p>
-    <table class="t"><tbody>${P.map(v => `<tr><td>${hhmm(v.boleta.ts)}</td><td>${esc(v.nombre || 'Mesa')}</td><td class="n mono">${money(v.boleta.total)}</td><td style="font-size:12px">${esc(v.boleta.error || 'En cola')}</td>
-      <td class="n"><button class="btn sm" data-act="bolVer" data-v="${v.id}">${v.boleta.reintentar === false ? 'Revisar' : 'Ver'}</button></td></tr>`).join('')}</tbody></table></div>`;
+    <table class="t"><tbody>${P.map(({ v, campo, doc }) => `<tr><td>${hhmm(doc.ts)}</td><td>${esc(v.nombre || 'Mesa')}${campo === 'nota' ? ' · nota de crédito' : doc.tipo === 33 ? ' · factura' : ''}</td><td class="n mono">${money(doc.total)}</td><td style="font-size:12px">${esc(doc.error || 'En cola')}</td>
+      <td class="n"><button class="btn sm" data-act="bolVer" data-v="${v.id}">${doc.reintentar === false ? 'Revisar' : 'Ver'}</button></td></tr>`).join('')}</tbody></table></div>`;
+}
+function tarjetaDocumentos(d, now) {
+  const hoy = dkey(now), V = d.visitas.filter(v => v.boleta && v.boleta.modo !== 'prueba' && dkey(v.boleta.ts) === hoy).sort((a, b) => b.boleta.ts - a.boleta.ts);
+  if (!V.length) return '';
+  const est = v => v.nota?.estado === 'emitida' ? `🚫 Anulada (NC ${v.nota.folio})` : v.boleta.estado === 'emitida' ? (v.boleta.prueba ? 'Emitida · prueba' : 'Emitida') : '⏳ Pendiente';
+  return `<div class="card" id="bol-docs" style="margin-top:16px"><h3>Documentos de hoy (${V.length})</h3><p class="sub">Boletas y facturas del día. Ábrelas para reenviarlas, descargarlas o anularlas, aunque la mesa ya esté libre.</p>
+    <table class="t"><thead><tr><th>Hora</th><th>Cliente</th><th>Documento</th><th class="n">Total</th><th>Estado</th><th></th></tr></thead><tbody>${V.slice(0, 60).map(v => `<tr><td>${hhmm(v.boleta.ts)}</td><td>${esc(v.nombre || 'Mesa')}</td>
+      <td>${v.boleta.tipo === 33 ? 'Factura' : 'Boleta'} ${v.boleta.folio ? 'N° ' + v.boleta.folio : ''}</td><td class="n mono">${money(v.boleta.total)}</td><td style="font-size:12px">${est(v)}</td>
+      <td class="n"><button class="btn sm" data-act="bolVer" data-v="${v.id}">Ver</button></td></tr>`).join('')}</tbody></table></div>`;
 }
 function renderCaja() {
   const d = D(), now = Clock.now(), c = cajaAbierta(d);
@@ -1700,6 +1715,7 @@ function renderCaja() {
       <div id="pos-terms">${(Maquina.terms || []).map(t => `<label class="row" style="gap:8px;margin:4px 0"><input type="radio" name="mpterm" value="${esc(t.id)}" data-chg="posTerminal" ${t.id === eq.mpTerminal ? 'checked' : ''}>
           <span class="mono" style="flex:1">${esc(t.id.split('__')[1] || t.id)}</span><span class="muted">${t.operating_mode === 'PDV' ? 'modo integrado ✓' : esc(t.operating_mode || '')}</span>
           ${t.operating_mode !== 'PDV' && esAdmin() ? `<button class="btn sm" data-act="posModoPDV" data-id="${esc(t.id)}">Activar modo integrado</button>` : ''}</label>`).join('')}</div>` : ''}</div>`;
+  h += tarjetaDocumentos(d, now);
   h += `<div class="card" style="margin-top:16px"><div class="row" style="justify-content:space-between"><h3>Cierres anteriores</h3>${hist.length ? '<button class="btn sm" data-act="cajaCSV">⬇ Cierres CSV</button>' : ''}</div>
     ${hist.length ? `<table class="t"><thead><tr><th>Apertura</th><th>Cierre</th><th>Responsable</th><th class="n">Ventas</th><th class="n">Propinas</th><th class="n">Esperado</th><th class="n">Contado</th><th class="n">Diferencia</th></tr></thead><tbody>
       ${hist.slice(0, 30).map(x => `<tr><td>${fts(x.apertura)}</td><td>${fts(x.cierre)}</td><td>${esc(x.cerradaPor || x.abiertaPor || '')}</td><td class="n mono">${money(x.res.ventas)}</td><td class="n mono">${money(x.res.propinas)}</td><td class="n mono">${money(x.res.esperado)}</td><td class="n mono">${money(x.contado)}</td>
@@ -2266,13 +2282,19 @@ const UI = {
     catch (e) { if (e.reintentar) { PAGO.manual = true; if (v) renderPago(v); toast('No pude buscar el RUT ahora. Escribe los datos de la empresa a mano.'); } else toast('⚠️ ' + e.message); } },
   async bolReintentarTodas(el) { el.disabled = true; const n = await Boletas.reintentar(true); const q = Boletas.pendientes(D()).length;
     toast(q ? `Se emitieron ${n}; quedan ${q} pendiente(s)` : `✅ Listo: se emitieron ${n} boleta(s)`); renderCaja(); },
+  async bolAnular(el) { const v = D().visitas.find(x => x.id === el.dataset.v), b = v?.boleta; if (!b?.folio || v.nota || !esAdmin()) return;
+    if (!confirm(`¿Anular la ${b.tipo === 33 ? 'factura' : 'boleta'} N° ${b.folio} por ${money(b.total)}? Se emite una nota de crédito que la anula ante el SII.`)) return;
+    v.nota = { modo: 'proveedor', tipo: 61, ts: Clock.now(), estado: 'pendiente', items: b.items, neto: b.neto, iva: b.iva, total: b.total,
+      referencia: { tipo: b.tipo, folio: b.folio, fecha: fechaDe(b.ts), razon: 'Anula documento' }, ...(b.receptor ? { receptor: b.receptor } : {}), por: quienSoy() };
+    changed(); verBoleta(v); if (await Boletas.emitir(v, { campo: 'nota' })) toast(`✅ ${b.tipo === 33 ? 'Factura' : 'Boleta'} anulada con nota de crédito N° ${v.nota.folio}`); },
+  async bolAnularReintentar(el) { const v = D().visitas.find(x => x.id === el.dataset.v); if (v?.nota) await Boletas.emitir(v, { campo: 'nota' }); },
   bolVer(el) { const v = D().visitas.find(x => x.id === el.dataset.v); if (v) verBoleta(v); },
   async bolReintentar(el) { const v = D().visitas.find(x => x.id === el.dataset.v); if (v && !(await Boletas.emitir(v))) toast('⚠️ ' + (v.boleta?.error || 'No se pudo emitir')); },
   bolFolioExt(el) { const v = D().visitas.find(x => x.id === el.dataset.v); if (!v?.boleta) return; const n = Math.round(+el.value); v.boleta.folio = n > 0 ? n : null; changed(); verBoleta(v); },
   async bolPdf(el) { const v = D().visitas.find(x => x.id === el.dataset.v), b = v?.boleta; if (!b?.token) return;
-    const nombre = `${b.tipo === 33 ? 'factura' : 'boleta'}-${b.folio}.pdf`, enMem = Boletas.pdfs.get(v.id);
+    const nombre = `${b.tipo === 33 ? 'factura' : 'boleta'}-${b.folio}.pdf`, enMem = Boletas.pdfs.get(v.id + ':boleta');
     if (enMem) return Boletas.descargar(nombre, enMem);
-    try { const r = await Boletas.fn('pdf', { token: b.token }); Boletas.pdfs.set(v.id, r.pdf); Boletas.descargar(nombre, r.pdf); }
+    try { const r = await Boletas.fn('pdf', { token: b.token }); Boletas.pdfs.set(v.id + ':boleta', r.pdf); Boletas.descargar(nombre, r.pdf); }
     catch (e) { toast('El PDF no está disponible en este momento' + (b.correo ? `; el cliente lo recibió en ${b.correo}` : '') + '. Prueba más tarde.'); } },
   bolCerrar() { $('#boleta-ov').hidden = true; },
   bolEnviar(el) { const d = D(), v = d.visitas.find(x => x.id === el.dataset.v); if (!v?.boleta) return; const dest = $('#bol-dest').value.trim(), txt = textoBoleta(d, v);
@@ -2282,7 +2304,9 @@ const UI = {
     v.boleta.enviada = dest; changed(); toast('Boleta lista para enviar'); },
   liberar() { const v = ACT.get(SEL); if (v) { A.liberar(v, Clock.now()); changed(); renderDrawer(true); } },
   limpiar() { const v = ACT.get(SEL); if (v) { A.limpiar(ACT, v, Clock.now()); changed(); renderDrawer(true); } },
-  anularVisita(el) { if (!confirm('¿Anular esta visita? Se elimina del historial.')) return; const d = D(), v = d.visitas.find(x => x.id === el.dataset.id); if (!v) return;
+  anularVisita(el) { const d = D(), v = d.visitas.find(x => x.id === el.dataset.id); if (!v) return;
+    if (v.boleta?.modo === 'proveedor' && v.nota?.estado !== 'emitida') { toast(v.boleta.estado === 'emitida' ? 'Primero anula la boleta con nota de crédito (en 🧾 Boleta), así queda en orden ante el SII' : 'Esta visita tiene una boleta pendiente de emitir: espera que se emita y anúlala con nota de crédito'); return; }
+    if (!confirm('¿Anular esta visita? Se elimina del historial.')) return;
     invD(d).movs.push(...movsDevolucion(d, v.pedidos.map(p => p.id), Clock.now()));
     d.visitas = d.visitas.filter(x => x !== v); ACT.delete(v.mesaId);
     const r = d.reservas.find(r => r.id === v.reservaId); if (r) { r.estado = 'confirmada'; delete r.visitaId; }

@@ -30,6 +30,7 @@ Exportación CSV (separador `;`, listo para Excel) de visitas, ítems, reservas 
 - **Lista de espera**: tiempo cotizado automático vs. tiempo real, sentar en mesa libre, abandono.
 - **Cocina (KDS)**: pedidos en preparación y listos para servir, con alertas por tiempo de preparación.
 - **Inventario**: insumos con stock, mínimo y costo; compras, mermas, ajustes y conteo físico. Cada producto puede tener receta: al enviar el pedido a cocina o barra se descuentan sus insumos, y si no alcanza aparece "Agotado" en la comanda.
+- **Boleta y factura electrónica**: tres modos a elección del local: prueba, "emito en otro sistema" (se anota el N°) o "conectar mi proveedor" (hoy OpenFactura). Con proveedor, al cobrar sale la boleta o la factura (el RUT de la empresa completa sus datos solo) y se anula con nota de crédito. Si falla o no hay internet, el pago se guarda y la boleta queda pendiente hasta emitirse, sin duplicarse. Guía: `docs/BOLETA-ELECTRONICA.md`.
 - **Analítica**: todos los indicadores por rango de fechas, incluido el costo y el margen de cada producto con receta.
 - **Configuración**: carta (precio y tiempo de preparación), meseros, horario, umbrales, respaldo y restauración en JSON, y datos de demostración.
 
@@ -42,7 +43,7 @@ Exportación CSV (separador `;`, listo para Excel) de visitas, ítems, reservas 
 
 Abre `SMR.html` (o `index.html`) en un navegador moderno. Three.js y supabase-js vienen incluidos en `vendor/`, así que no depende de servicios externos para cargar. Si existían datos de la versión 2D anterior (`SMR_MASTER_V3`), se importan la carta y la posición de las mesas.
 
-**Sin internet:** Aforia sigue funcionando y sube los cambios al volver la conexión. Mercado Pago y la boleta real necesitan internet.
+**Sin internet:** Aforia sigue funcionando y sube los cambios al volver la conexión. Mercado Pago necesita internet; la boleta real queda pendiente y se emite sola al volver la red.
 - Después de abrirla una vez con internet, la app queda guardada en el equipo (`sw.js`) y abre aunque no haya red.
 - En modo nube, cada equipo guarda una copia del local. Sin red se puede seguir sentando, pidiendo y cobrando con efectivo o Transbank; arriba aparece "📴 Sin conexión · N cambios por subir".
 - Al volver la red, sube lo pendiente y trae lo que hicieron los otros equipos.
@@ -50,13 +51,14 @@ Abre `SMR.html` (o `index.html`) en un navegador moderno. Three.js y supabase-js
 
 ## Pruebas
 
-`npm install` y luego `npm test`. Las pruebas usan Playwright y simulan Supabase, Mercado Pago y el agente de Transbank (`tests/mocks/`).
+`npm install` y luego `npm test`. Las pruebas usan Playwright y simulan Supabase, Mercado Pago, OpenFactura y el agente de Transbank (`tests/mocks/`). La función `aforia-boletas` se prueba con Deno (incluido en `npm install`). `LIVE=1 npm run test:openfactura` emite documentos reales en el ambiente de pruebas de OpenFactura.
 
 ## Modo nube (Supabase)
 
 1. En Supabase, abre **SQL Editor → New query**, pega el contenido de `supabase/schema.sql` y presiona **Run**. Se puede ejecutar de nuevo sin perder datos.
    - Si tu proyecto se creó antes de la caja (diciembre de 2026), ejecuta también `supabase/migraciones/002_cajas.sql` para guardar los turnos de caja en la nube.
    - Para guardar el inventario en la nube, ejecuta también `supabase/migraciones/004_inventario.sql`. Sin ella, el inventario queda solo en el equipo donde se registra.
+   - Para la boleta y factura electrónica real, ejecuta `supabase/migraciones/005_boletas.sql` y publica la función `aforia-boletas`: los pasos están en `docs/BOLETA-ELECTRONICA.md`.
    - Para conectar máquinas de tarjetas (Mercado Pago Point o Transbank POS Integrado), sigue `docs/MAQUINAS-DE-TARJETAS.md`.
 2. En **Authentication → URL Configuration**, pon como *Site URL* la dirección donde publicas la app (por ejemplo la de GitHub Pages).
 3. En **Project Settings → API** copia la *Project URL* y la clave pública (*anon* o *publishable*) en `config.js`. Nunca uses la clave `service_role` / `secret`: esa da acceso total y no debe estar en el navegador.

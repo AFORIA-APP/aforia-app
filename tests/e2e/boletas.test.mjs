@@ -198,3 +198,56 @@ test('sin internet la boleta queda pendiente y se emite sola al volver la red', 
     assert.deepEqual(errores, []);
   } finally { await cerrar(); }
 });
+
+test('anular una boleta emite la nota de crédito y bloquea borrar la visita', async () => {
+  const { page: p, errores, cerrar } = await abrirApp({ nube: true });
+  try {
+    await registrarYCrearLocal(p); await conectarOpenFactura(p);
+    await p.click('[data-v="sala"]'); await sentarYPedir(p, 'Mesa Anula');
+    await p.click('[data-act="cobrar"]'); await p.waitForTimeout(700);
+    let v = await visita(p, 'Mesa Anula');
+    await p.click('[data-act="bolCerrar"]');
+    await p.click(`[data-act="anularVisita"][data-id="${v.id}"]`); await p.waitForTimeout(300);
+    assert.match(await p.locator('#toast').innerText(), /Primero anula la boleta/);
+    assert.ok(await visita(p, 'Mesa Anula'), 'la visita no se borra');
+    await p.click('[data-act="verBoleta"]'); await p.waitForTimeout(200);
+    await p.click('#boleta-ov [data-act="bolAnular"]'); await p.waitForTimeout(700);
+    v = await visita(p, 'Mesa Anula');
+    const nc = (await emitidos(p)).find(c => c.doc.tipo === 61);
+    assert.ok(nc, 'se pidió la nota de crédito');
+    assert.deepEqual([nc.doc.referencia.tipo, nc.doc.referencia.folio], [39, 752954]); assert.equal(nc.llave, v.id + '-61'); assert.equal(nc.doc.total, v.boleta.total);
+    assert.equal(v.nota.estado, 'emitida'); assert.ok(v.nota.folio > 0);
+    assert.match(await p.locator('#boleta-ov').innerText(), /Anulada con nota de crédito N° \d+/);
+    assert.deepEqual(errores, []);
+  } finally { await cerrar(); }
+});
+
+test('el mesero no ve el botón para anular boletas', async () => {
+  const { page: p, errores, cerrar } = await abrirApp({ nube: true });
+  try {
+    await registrarYCrearLocal(p); await conectarOpenFactura(p);
+    await p.click('[data-v="sala"]'); await sentarYPedir(p, 'Mesa Mesero');
+    await p.click('[data-act="cobrar"]'); await p.waitForTimeout(700);
+    await p.click('[data-act="bolCerrar"]');
+    await p.evaluate(() => { SMR.Nube.rol = 'mesero'; });
+    await p.click('[data-act="verBoleta"]'); await p.waitForTimeout(200);
+    assert.equal(await p.locator('#boleta-ov [data-act="bolAnular"]').count(), 0);
+    assert.deepEqual(errores, []);
+  } finally { await cerrar(); }
+});
+
+test('Caja lista los documentos de hoy y abre la boleta de una mesa ya liberada', async () => {
+  const { page: p, errores, cerrar } = await abrirApp({ nube: true });
+  try {
+    await registrarYCrearLocal(p); await conectarOpenFactura(p);
+    await p.click('[data-v="sala"]'); await sentarYPedir(p, 'Mesa Ida');
+    await p.click('[data-act="cobrar"]'); await p.waitForTimeout(700); await p.click('[data-act="bolCerrar"]');
+    await p.click('[data-act="liberar"]'); await p.waitForTimeout(200); await p.keyboard.press('Escape');
+    await p.click('[data-v="caja"]'); await p.waitForTimeout(300);
+    const t = await p.locator('#bol-docs').innerText(); assert.match(t, /Mesa Ida/); assert.match(t, /752954/);
+    await p.click('#bol-docs [data-act="bolVer"]'); await p.waitForTimeout(200);
+    assert.match(await p.locator('#boleta-ov').innerText(), /N° 752954/);
+    assert.equal(await p.locator('#boleta-ov [data-act="bolAnular"]').count(), 1);
+    assert.deepEqual(errores, []);
+  } finally { await cerrar(); }
+});
