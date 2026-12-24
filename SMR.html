@@ -114,6 +114,12 @@ main{display:flex;flex-direction:column;min-width:0;min-height:0}
 .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px}
 .card h3{margin:0 0 4px;font-size:14px;font-weight:800}
 .card .sub{color:var(--ink-3);font-size:12px;margin:0 0 14px}
+.bol-modos{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-bottom:12px}
+.bol-modo{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line);border-radius:12px;padding:12px;cursor:pointer}
+.bol-modo:has(input:checked){border-color:var(--acc);box-shadow:0 0 0 1px var(--acc) inset}
+.bol-modo:has(input:disabled){opacity:.55;cursor:not-allowed}
+.bol-modo b{display:block;font-size:13px}.bol-modo span{display:block;font-size:12px;color:var(--ink-3);margin-top:2px}
+.bol-ok{border:1px solid var(--line);border-radius:12px;padding:12px;font-size:13px;line-height:1.5}
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .grid{display:grid;gap:16px}
 .g2{grid-template-columns:repeat(auto-fit,minmax(420px,1fr))}
@@ -592,7 +598,26 @@ const totalVisita = v => sum(v.pedidos.flatMap(p => p.items.map(i => i.pre * i.q
    Modo prueba: folio interno y sin envío al SII. Cuando se conecte un proveedor autorizado,
    él asigna el folio, firma el documento y lo envía al SII. */
 const IVA = 0.19;
-const cfgBoleta = d => (d.config.boleta ||= { folio: 0, modo: 'prueba', rut: '', razon: '', giro: '', dir: '', comuna: '' });
+const cfgBoleta = d => { const c = (d.config.boleta ||= { folio: 0, modo: 'prueba', rut: '', razon: '', giro: '', dir: '', comuna: '' }); c.modo ||= 'prueba'; c.prov ||= 'openfactura'; return c; };
+const PROV_BOLETA = { openfactura: 'OpenFactura (Haulmer)', bsale: 'Bsale', simpleapi: 'Simple API', libredte: 'LibreDTE', facturacioncl: 'Facturacion.cl', otro: 'Otro proveedor' };
+const NOM_PROV_BOLETA = k => ({ openfactura: 'OpenFactura', otro: 'tu proveedor' })[k] || PROV_BOLETA[k] || k;
+// Conector de boletas: habla con la función segura "aforia-boletas". Nunca guarda la clave del proveedor en la app.
+const Boletas = {
+  async fn(accion, extra = {}) {
+    const falla = (m, reintentar) => Object.assign(new Error(m), { reintentar });
+    if (!NUBE || !Nube.sb) throw falla('La boleta conectada necesita iniciar sesión.', false);
+    if (navigator.onLine === false) throw falla('Sin conexión a internet; se reintentará', true);
+    const { data, error } = await Nube.sb.functions.invoke('aforia-boletas', { body: { accion, local_id: Nube.local.id, ...extra } });
+    if (error) {
+      let b = {}; try { b = await error.context.json(); } catch {}
+      const st = error.context?.status;
+      if (st === 404 && !b.error) throw falla('Falta instalar la función "aforia-boletas" en Supabase; se reintentará', true);
+      if (!b.error) throw falla('Sin conexión con el servidor; se reintentará', true);
+      throw falla(b.error, b.reintentar === true);
+    }
+    return data;
+  },
+};
 function emitirBoleta(d, v, now) {
   if (v.boleta) return v.boleta;
   const c = cfgBoleta(d), total = v.total ?? totalVisita(v), neto = Math.round(total / (1 + IVA));
@@ -1873,6 +1898,31 @@ function exportar(tipo) {
 }
 
 /* ---------------- CONFIGURACIÓN ---------------- */
+function tarjetaBoleta(d) {
+  const c = cfgBoleta(d), modo = c.modo, n = d.visitas.filter(v => v.boleta).length;
+  const op = (v, t, x, dis = false) => `<label class="bol-modo"><input type="radio" name="bolmodo" value="${v}" data-chg="bolModo" ${modo === v ? 'checked' : ''} ${dis ? 'disabled' : ''}><div><b>${t}</b><span>${x}</span></div></label>`;
+  let cuerpo = '';
+  if (modo === 'prueba') cuerpo = `<p class="muted" style="font-size:12px;margin:0 0 8px">Datos que aparecen en la boleta de prueba:</p><div class="form">${[['rut', 'RUT del emisor', '76.123.456-7'], ['razon', 'Razón social', 'Mi Local SpA'], ['giro', 'Giro', 'Restaurante y bar'], ['dir', 'Dirección', 'Av. Arturo Prat 1234'], ['comuna', 'Comuna', 'Iquique']].map(([k, l, ph]) => `<label class="f">${l}<input class="in" value="${esc(c[k] || '')}" placeholder="${ph}" data-chg="bolProp" data-k="${k}"></label>`).join('')}</div>`;
+  else if (modo === 'externo') cuerpo = `<p class="muted" style="font-size:12px;margin:0">Al cobrar aparece el campo <b>N° de boleta</b> para anotar el folio que te dio tu otro sistema. Aforia no emite nada; solo lo registra junto a la venta.</p>`;
+  else if (c.conectado) { const e = c.emisor || {};
+    cuerpo = `<div class="bol-ok">✅ <b>Conectado a ${NOM_PROV_BOLETA(c.prov)}</b> · ${c.ambiente === 'produccion' ? 'Producción (boletas reales)' : 'Pruebas (las boletas dicen PRUEBA y no van al SII)'}<br>
+      ${esc(e.razon || '')} · RUT ${esc(e.rut || '')}<br><span class="muted">${esc(e.giro || '')} · ${esc(e.dir || '')}, ${esc(e.comuna || '')}</span><br>
+      <span class="muted" style="font-size:12px">Estos datos vienen de tu proveedor. La clave quedó guardada de forma segura en el servidor; nadie del equipo puede verla.</span>
+      <div style="margin-top:8px"><button class="btn sm" data-act="bolDesconectar">Desconectar</button></div></div>`; }
+  else { const prov = c.prov;
+    cuerpo = `<div class="form"><label class="f">¿Con quién emites hoy tus boletas?<select class="in" id="bol-prov" data-chg="bolProv">${Object.entries(PROV_BOLETA).map(([k, l]) => `<option value="${k}" ${k === prov ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>`
+      + (prov === 'openfactura'
+        ? `<p class="muted" style="font-size:12px;margin:8px 0">Pega la <b>API Key</b> de tu cuenta de OpenFactura (si no la encuentras, pídela a su soporte). Aforia revisa la clave y completa sola tu RUT, razón social, giro y dirección.</p>
+          <div class="row"><input class="in mono" id="bol-clave" type="password" autocomplete="off" placeholder="Tu API Key" style="flex:1"><button class="btn pri" data-act="bolConectar">Conectar</button></div>`
+        : `<p style="font-size:13px;margin:8px 0">Todavía no conectamos ${NOM_PROV_BOLETA(prov)}. Ya quedó anotado que lo usas, para priorizarlo. Mientras tanto puedes seguir emitiendo en ${NOM_PROV_BOLETA(prov)} y anotar el N° de boleta al cobrar, sin cambiar nada en tu local.</p>
+          <button class="btn" data-act="bolUsarExterno">Usar «Emito en otro sistema»</button>`); }
+  return `<div class="card span2" id="cfg-boleta"><h3>Boleta electrónica</h3><p class="sub">Elige cómo se emiten las boletas de este local. Puedes cambiarlo cuando quieras; nada frena una venta.</p>
+    <div class="bol-modos">${op('prueba', 'Modo prueba', 'Boleta digital interna, sin validez tributaria. Para conocer Aforia.')}
+      ${op('externo', 'Emito en otro sistema', 'Sigues emitiendo donde siempre (por ejemplo, en el SII) y anotas el N° de boleta al cobrar.')}
+      ${op('proveedor', 'Conectar mi proveedor', NUBE ? 'Las boletas y facturas salen solas al cobrar, con tu proveedor autorizado por el SII.' : 'Necesita iniciar sesión (modo nube).', !NUBE)}</div>
+    ${cuerpo}
+    <p class="muted" style="font-size:12px;margin-top:8px">Boletas registradas en este local: ${n}. Las descargas en Analítica → “Boletas CSV”.</p></div>`;
+}
 function renderConfig() {
   const d = D(), u = d.config.umbrales;
   const bytes = (localStorage.getItem(KEY) || '').length;
@@ -1902,10 +1952,7 @@ function renderConfig() {
       <label class="f full">Ambiente de la maqueta 3D<select id="mk-estilo"><option value="dia">☀️ Día: restaurante, café, terraza</option><option value="noche" ${SEDES[S.sede]?.noche ? 'selected' : ''}>🌙 Noche: bar, sky bar, discoteca</option></select></label></div>
       <button class="btn pri" style="margin-top:10px" data-act="marcaGuardar">Guardar marca</button></div>
     <div class="card"><h3>Equipo y accesos</h3><p class="sub">Invita por correo y asigna un rol: cada rol ve solo lo que necesita.</p><div id="cfg-equipo" class="muted">Cargando…</div></div>` : ''}
-    <div class="card span2"><h3>Boleta electrónica</h3><p class="sub">Cada cobro emite una boleta digital que se envía al cliente por correo o WhatsApp, sin imprimir. <b>Modo prueba:</b> las boletas no tienen validez tributaria hasta conectar un proveedor autorizado por el SII, lo que requiere inicio de actividades.</p>
-      <div class="form">${[['rut', 'RUT del emisor', '76.123.456-7'], ['razon', 'Razón social', 'Mi Local SpA'], ['giro', 'Giro', 'Restaurante y bar'], ['dir', 'Dirección', 'Av. Arturo Prat 1234'], ['comuna', 'Comuna', 'Iquique']].map(([k, l, ph]) => `<label class="f">${l}<input class="in" value="${esc(cfgBoleta(d)[k] || '')}" placeholder="${ph}" data-chg="bolProp" data-k="${k}"></label>`).join('')}
-      <label class="f">Modo<select class="in" disabled><option>Prueba (sin validez tributaria)</option></select></label></div>
-      <p class="muted" style="font-size:12px;margin-top:8px">Boletas emitidas en este local: ${d.visitas.filter(v => v.boleta).length}. Las descargas en Analítica → “Boletas CSV”.</p></div>
+    ${tarjetaBoleta(d)}
     <div class="card span2"><h3>Máquina de tarjetas</h3><p class="sub">Conecta la máquina del local para que el monto aparezca solo en ella. El garzón no digita nada y el pago queda registrado con su N° de operación.</p>
       <div class="form"><label class="f">Proveedor<select class="in" data-chg="posProv">${Object.entries(PROV_POS).map(([k, l]) => `<option value="${k}" ${k === cfgPOS(d).proveedor ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
       ${cfgPOS(d).proveedor === 'transbank' ? `<p class="muted" style="font-size:12px;margin-top:8px">Requiere una máquina <b>POS Integrado</b> de Transbank conectada por USB al computador de la caja, con el programa gratuito <b>“Agente POS”</b> de Transbank instalado. Cada computador se configura en <b>Caja → Máquina de tarjetas</b>.</p>` : ''}
@@ -2171,6 +2218,19 @@ const UI = {
   servProp(el) { D().config.servicios[+el.dataset.i][el.dataset.k] = el.value; changed(); },
   umbral(el) { D().config.umbrales[el.dataset.k] = Math.max(1, +el.value); changed(); },
   bolProp(el) { cfgBoleta(D())[el.dataset.k] = el.value.trim(); changed(); },
+  bolModo(el) { cfgBoleta(D()).modo = el.value; changed(); renderConfig(); },
+  bolProv(el) { const c = cfgBoleta(D()); c.prov = el.value; if (el.value !== 'openfactura') c.pedido = el.value; changed(); renderConfig(); },
+  bolUsarExterno() { cfgBoleta(D()).modo = 'externo'; changed(); renderConfig(); toast('Listo: al cobrar podrás anotar el N° de boleta'); },
+  async bolConectar(el) { const c = cfgBoleta(D()), clave = $('#bol-clave')?.value.trim();
+    if (!clave) { toast('Pega la clave de tu proveedor'); return; }
+    el.disabled = true; el.textContent = 'Revisando…';
+    try { const r = await Boletas.fn('conectar', { proveedor: c.prov, clave });
+      Object.assign(c, { conectado: true, ambiente: r.ambiente, emisor: r.emisor }); changed(); renderConfig(); toast(`✅ Boleta conectada con ${NOM_PROV_BOLETA(c.prov)}`);
+    } catch (e) { el.disabled = false; el.textContent = 'Conectar'; toast('⚠️ ' + e.message); } },
+  async bolDesconectar() { if (!confirm('¿Desconectar el proveedor de boletas? Las ventas siguientes no emitirán boleta real hasta volver a conectarlo.')) return;
+    const c = cfgBoleta(D());
+    try { await Boletas.fn('desconectar'); } catch (e) { toast('⚠️ ' + e.message); return; }
+    c.conectado = false; delete c.emisor; delete c.ambiente; changed(); renderConfig(); toast('Proveedor de boletas desconectado'); },
   genDemo(el) { const n = +el.dataset.n; if (!confirm(`Se generarán ${n} días de operación simulada en todos los locales (reemplaza los datos demo anteriores; tus registros reales se mantienen). ¿Continuar?`)) return;
     const t = performance.now(); generarHistorial(n); changed(); toast(`Historial generado en ${Math.round(performance.now() - t)} ms`); const r = RENDER[VISTA]; if (r) r(true); },
   borrarDemo() { if (!confirm('¿Borrar todos los datos demo/simulados de todos los locales?')) return; borrarDemo(); changed(); const r = RENDER[VISTA]; if (r) r(true); },

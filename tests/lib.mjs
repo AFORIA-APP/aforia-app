@@ -17,6 +17,7 @@ export async function abrirApp({ nube = false, offline = false, ruta = 'SMR.html
   const browser = b0 || await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
   const ctx = await browser.newContext({ viewport: { width: 1300, height: 800 } });
   if (nube) {
+    await ctx.addInitScript({ path: join(MOCKS, 'boletas-mock.js') });
     await ctx.addInitScript({ path: join(MOCKS, 'mercadopago-mock.js') });
     await ctx.addInitScript({ path: join(MOCKS, 'supabase-mock.js') });
   }
