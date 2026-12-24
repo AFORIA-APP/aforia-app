@@ -9,7 +9,7 @@ const NUCLEO = [
   './vendor/supabase-js-2.121.0.js',
   './vendor/transbank-pos-sdk-web-5.1.0.js',
   './js/respaldo.js',
-  './js/inventario.js',
+  './js/inventario.js', './js/dte.js',
 ];
 const RUTAS = new Set(NUCLEO.map(r => new URL(r, self.location).pathname));
 
