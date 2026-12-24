@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizarCantidad, stockMap, movsVenta, movsDevolucion, faltantes, costoProducto, bajoMinimo, consumoPeriodo } from '../../js/inventario.js';
+import { normalizarCantidad, stockMap, movsVenta, movsDevolucion, movsDevolucionItem, resumenMermas, faltantes, costoProducto, bajoMinimo, consumoPeriodo } from '../../js/inventario.js';
 
 const base = () => ({
   insumos: [{ id: 'pisco', nombre: 'Pisco', unidad: 'l', minimo: 1, costo: 12000 }, { id: 'limon', nombre: 'Limón', unidad: 'kg', minimo: 0.5, costo: 2000 }],
@@ -68,4 +68,38 @@ test('consumoPeriodo neto de ventas y devoluciones dentro del rango', () => {
     { id: 'c', ts: 99, insumoId: 'pisco', tipo: 'venta', cant: -3 }, { id: 'e', ts: 15, insumoId: 'pisco', tipo: 'merma', cant: -1 });
   const r = consumoPeriodo(d, 5, 50);
   assert.equal(r.porInsumo.get('pisco'), 0.4); assert.equal(r.costoVendido, 4800);
+});
+
+test('plato devuelto que se botó: la merma queda registrada y el stock no cambia', () => {
+  const d = base(); d.movs.push(...movsVenta(d, pedido, 'Ana', 100)); const antes = stockMap(d);
+  const m = movsDevolucionItem(d, { pid: 'ps', q: 1 }, { pedidoId: 'p1', devId: 'x1', destino: 'merma', motivo: 'Mal preparado', ts: 200, usuario: 'Ana' });
+  assert.deepEqual(m.map(x => [x.id, x.tipo, x.cant]), [['di_p1_x1_pisco', 'devolucion', 0.09], ['dm_p1_x1_pisco', 'merma', -0.09], ['di_p1_x1_limon', 'devolucion', 0.03], ['dm_p1_x1_limon', 'merma', -0.03]]);
+  assert.equal(m[1].motivo, 'Plato devuelto: Mal preparado'); assert.equal(m[1].pedidoId, 'p1');
+  d.movs.push(...m); assert.deepEqual(stockMap(d), antes);
+});
+
+test('plato devuelto sin preparar vuelve al inventario', () => {
+  const d = base(); d.movs.push(...movsVenta(d, pedido, 'Ana', 100));
+  const m = movsDevolucionItem(d, { pid: 'ps', q: 2 }, { pedidoId: 'p1', devId: 'x2', destino: 'stock', motivo: 'Demora', ts: 200 });
+  assert.deepEqual(m.map(x => [x.tipo, x.cant]), [['devolucion', 0.18], ['devolucion', 0.06]]);
+  d.movs.push(...m); assert.equal(stockMap(d).get('pisco'), 5); assert.equal(stockMap(d).get('limon'), 2);
+  assert.deepEqual(movsDevolucionItem(d, { pid: 'agua', q: 1 }, { pedidoId: 'p1', devId: 'x3', destino: 'merma', motivo: 'x', ts: 1 }), []);
+});
+
+test('anular la visita después de devolver un plato devuelve solo lo que falta', () => {
+  const d = base(); d.movs.push(...movsVenta(d, pedido, 'Ana', 100));
+  d.movs.push(...movsDevolucionItem(d, { pid: 'ps', q: 1 }, { pedidoId: 'p1', devId: 'x1', destino: 'stock', motivo: 'Demora', ts: 150 }));
+  const m = movsDevolucion(d, ['p1'], 300);
+  assert.deepEqual(m.map(x => [x.insumoId, x.cant]), [['pisco', 0.09], ['limon', 0.03]]);
+  d.movs.push(...m); assert.equal(stockMap(d).get('pisco'), 5); assert.equal(stockMap(d).get('limon'), 2);
+});
+
+test('resumenMermas agrupa el costo por motivo, incluidas las mermas a mano', () => {
+  const d = base(); d.movs.push(...movsVenta(d, pedido, 'Ana', 100));
+  d.movs.push(...movsDevolucionItem(d, { pid: 'ps', q: 2 }, { pedidoId: 'p1', devId: 'x1', destino: 'merma', motivo: 'Mal preparado', ts: 200 }));
+  d.movs.push({ id: 'm1', ts: 300, insumoId: 'limon', tipo: 'merma', cant: -0.5, motivo: 'Vencido' }, { id: 'm2', ts: 5000, insumoId: 'limon', tipo: 'merma', cant: -1 });
+  const r = resumenMermas(d, 0, 1000);
+  assert.equal(r.costo, Math.round(0.18 * 12000 + 0.06 * 2000 + 0.5 * 2000));
+  assert.deepEqual(r.porMotivo.map(x => [x.motivo, x.costo]), [['Plato devuelto: Mal preparado', 2280], ['Vencido', 1000]]);
+  assert.equal(resumenMermas(d, 4000, 6000).porMotivo[0].motivo, 'Sin motivo');
 });

@@ -30,11 +30,38 @@ export function movsVenta(d, pedido, usuario, ts) {
     id: `v_${pedido.id}_${insumoId}`, ts, insumoId, tipo: 'venta', cant: -r3(c), pedidoId: pedido.id, usuario }));
 }
 
+// Al anular una visita devuelve lo vendido de sus pedidos, menos lo que ya volvió por platos devueltos (di_…).
 export function movsDevolucion(d, pedidoIds, ts) {
   const ids = new Set(pedidoIds), movs = d.movs || [];
-  const hecho = new Set(movs.filter(m => m.tipo === 'devolucion').map(m => m.id));
+  const hecho = new Set(movs.filter(m => m.tipo === 'devolucion').map(m => m.id)), yaVolvio = new Map();
+  for (const m of movs) if (m.tipo === 'devolucion' && String(m.id).startsWith('di_') && ids.has(m.pedidoId))
+    yaVolvio.set(m.pedidoId + '|' + m.insumoId, (yaVolvio.get(m.pedidoId + '|' + m.insumoId) || 0) + m.cant);
   return movs.filter(m => m.tipo === 'venta' && ids.has(m.pedidoId) && !hecho.has(`d_${m.pedidoId}_${m.insumoId}`))
-    .map(m => ({ id: `d_${m.pedidoId}_${m.insumoId}`, ts, insumoId: m.insumoId, tipo: 'devolucion', cant: r3(Math.abs(m.cant)), pedidoId: m.pedidoId, motivo: 'Anulación' }));
+    .map(m => ({ id: `d_${m.pedidoId}_${m.insumoId}`, ts, insumoId: m.insumoId, tipo: 'devolucion', cant: r3(Math.abs(m.cant) - (yaVolvio.get(m.pedidoId + '|' + m.insumoId) || 0)), pedidoId: m.pedidoId, motivo: 'Anulación' }))
+    .filter(m => m.cant > 0);
+}
+
+// Plato devuelto: sus insumos vuelven al stock (devolución). Si el plato se preparó y se botó (destino "merma"),
+// además se registra la merma con su motivo: el stock sigue descontado, pero el costo pasa de "vendido" a "merma".
+export function movsDevolucionItem(d, item, { pedidoId, devId, destino, motivo, ts, usuario }) {
+  const out = [];
+  for (const l of lineas(d, productoDe(d, item.pid))) {
+    const cant = r3(normalizarCantidad(l.cant) * (+item.q || 0)); if (!(cant > 0)) continue;
+    const base = { ts, insumoId: l.insumoId, pedidoId, ...(usuario ? { usuario } : {}) };
+    out.push({ id: `di_${pedidoId}_${devId}_${l.insumoId}`, ...base, tipo: 'devolucion', cant, motivo: 'Plato devuelto: ' + motivo });
+    if (destino === 'merma') out.push({ id: `dm_${pedidoId}_${devId}_${l.insumoId}`, ...base, tipo: 'merma', cant: -cant, motivo: 'Plato devuelto: ' + motivo });
+  }
+  return out;
+}
+
+// Costo de las mermas del período [desde, hasta), por motivo (incluye las registradas a mano en Inventario).
+export function resumenMermas(d, desde, hasta) {
+  const por = new Map(); let costo = 0;
+  for (const m of d.movs || []) if (m.tipo === 'merma' && m.ts >= desde && m.ts < hasta) {
+    const c = -m.cant * (+insumoDe(d, m.insumoId)?.costo || 0), k = m.motivo || 'Sin motivo', x = por.get(k) || { motivo: k, costo: 0, ev: new Set() };
+    x.costo += c; x.ev.add(String(m.id).startsWith('dm_') ? String(m.id).split('_').slice(0, 3).join('_') : m.id); por.set(k, x); costo += c;
+  }
+  return { costo: Math.round(costo), porMotivo: [...por.values()].map(x => ({ motivo: x.motivo, costo: Math.round(x.costo), n: x.ev.size })).sort((a, b) => b.costo - a.costo) };
 }
 
 export function faltantes(d, producto, q, stock) {

@@ -86,14 +86,32 @@ Hoy, en modo nube, nada se guarda en el equipo. Si se corta internet y se recarg
 - **Nueva vista "Inventario":** para dueño, admin y cajero. Tiene insumos, compras, conteo físico rápido y exportación CSV.
 - **Datos nuevos:** tablas operativas `insumos` y `movimientos` (mismo formato `local_id, id, data jsonb`), editables por cualquier miembro, y la migración `004_inventario.sql`. La receta vive dentro del producto (`productos.data.receta`).
 
-### 1c. Boleta SII real
-- **Función segura `aforia-boletas`:** sigue el patrón de `aforia-pagos`, con un adaptador por proveedor.
-  - El primer proveedor es **OpenFactura (Haulmer)**: tiene API key por emisor y ambiente de pruebas. Los campos exactos se confirman en su documentación oficial antes de construir.
-  - La clave de cada local va en `integraciones`. Hay que ampliar el `check` de `proveedor` con una migración.
-- **Configuración → Boleta electrónica:** elige entre "Modo prueba" (el actual) y "OpenFactura". El dueño pega su clave y elige "Pruebas" o "Producción".
-- **Emisión:** al cobrar se envía la venta (detalle, neto, IVA y total, con la propina fuera de la boleta). Se guardan el folio real, el timbre y el enlace o PDF del proveedor, y se envía al cliente por correo o WhatsApp, como hoy.
-- **Si falla o no hay red:** la boleta queda "pendiente", se reintenta y hay una lista de pendientes en Caja. El cierre de caja avisa si quedan pendientes.
-- **Nota de crédito:** para anular una venta ya boleteada.
+### 1c. Boleta y factura electrónica real (con conectores)
+
+**Regla principal: conectar debe ser cómodo y no darle problemas al local.** El local no cambia de proveedor ni contrata nada nuevo para usar Aforia: si ya tiene proveedor, se conecta; si no, sigue emitiendo donde siempre. Una boleta que falla nunca frena la venta.
+
+- **Configuración → Boleta electrónica**, tres opciones con lenguaje simple:
+  1. **Modo prueba** (el actual): boleta interna sin validez tributaria.
+  2. **Emito en otro sistema:** al cobrar aparece un campo opcional "N° de boleta" para anotar el folio que dio el otro sistema (por ejemplo, la app del SII). Aforia no emite nada.
+  3. **Conectar mi proveedor:** el dueño elige su proveedor y pega **una sola clave**.
+     - Aforia la valida y **completa solo** RUT, razón social, giro, dirección, comuna y sucursal con los datos del proveedor (OpenFactura: `GET /v2/dte/organization`). El dueño solo revisa y confirma.
+     - **No hay que elegir ambiente:** Aforia prueba la clave en producción y, si no sirve, en el ambiente de pruebas, y recuerda cuál funcionó. Las boletas hechas con claves de prueba se marcan "PRUEBA".
+     - Si el proveedor del local aún no está, lo puede elegir en la lista ("Bsale", "Simple API", "LibreDTE", "Otro…"). Aforia le dice con honestidad que todavía no está conectado y le ofrece usar la opción 2 mientras tanto; así se registra qué proveedores piden los clientes.
+- **Conectores:** función segura `aforia-boletas`, con un adaptador por proveedor y la misma interfaz: `validar(clave)`, `emitir(documento)`, `pdf(token)`, `contribuyente(rut)`.
+  - El primero es **OpenFactura (Haulmer)**: `POST /v2/dte/document` con cabeceras `apikey` e `Idempotency-Key`. Producción en `api.haulmer.com` y pruebas en `dev-api.haulmer.com`, con claves públicas de prueba en su documentación.
+  - Agregar un proveedor nuevo es escribir un adaptador; la app no cambia.
+  - La clave de cada local se guarda solo en el servidor (tabla `integraciones`), nunca en los datos del local ni en la página, igual que la de Mercado Pago. Una migración amplía el `check` de `proveedor`.
+- **Documentos:**
+  - **Boleta (39)**, por defecto. Los precios incluyen IVA: neto = total / 1,19 redondeado, IVA = total − neto. La propina queda fuera del documento.
+  - **Factura (33)**, con un interruptor "Factura" al cobrar. Se escribe el RUT de la empresa y Aforia completa razón social, giro y dirección (`GET /v2/dte/taxpayer/{rut}`).
+  - **Nota de crédito (61)**, con el botón "Anular boleta" o "Anular factura" en la ficha de una visita pagada. Hace referencia al documento original y lo anula.
+- **Envío al cliente:** con correo, el proveedor lo envía (`sendEmail`). Por WhatsApp va un mensaje con el número de documento y el total. En la ficha hay "Descargar PDF".
+- **Nunca se pierde ni se duplica:**
+  - La emisión usa una llave de reintento estable (`Idempotency-Key` = visita + tipo de documento). Reintentar, aunque se haya cortado la red a medio camino, nunca emite dos veces: el proveedor responde con el documento ya emitido.
+  - Si falla o no hay internet, el pago se registra igual y el documento queda **"pendiente"**. Se reintenta solo al volver la red y cada pocos minutos.
+  - Caja muestra la lista de pendientes con "Reintentar" y el motivo en palabras simples, y el cierre de caja avisa si quedan.
+  - Los errores del proveedor se traducen a mensajes claros: "La clave no es válida", "Los montos no cuadran", "OpenFactura está ocupado, se reintentará".
+- **Roles:** cualquier rol que cobre emite y reintenta; solo dueño y admin conectan, desconectan o anulan.
 
 ## Etapa 2 · Ventaja (proyectos siguientes, en este orden)
 
