@@ -79,6 +79,7 @@ input,select,textarea{font:inherit;color:inherit}
 .est{font-size:10px;font-weight:700;border-radius:99px;padding:1px 6px;margin-left:4px;background:#ffedd5;color:#9a3412}
 .est-barra{background:#ede9fe;color:#5b21b6}
 .pg{display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px dashed var(--line, #e2e8f0)}.pg span{flex:1}
+.prod.agotado{opacity:.55}.tag-ag{font-style:normal;font-size:10px;font-weight:700;color:#fff;background:#dc2626;border-radius:6px;padding:1px 5px;margin-left:4px}
 .pg-nuevo{background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px;margin:8px 0}
 .nv .bd:empty{display:none}
 .nav-foot{padding:18px 20px;border-top:1px solid #ffffff12;background:#00000030}
@@ -375,6 +376,7 @@ svg.chart .hit:hover{fill:#0f172a08}
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+import { movsVenta, movsDevolucion, stockMap, faltantes, bajoMinimo } from './js/inventario.js';
 import { guardarRespaldo, leerRespaldo, guardarCuenta, leerCuenta, borrarDeOtros, esErrorDeRed } from './js/respaldo.js';
 
 /* =====================================================================
@@ -451,7 +453,7 @@ const nomMesa = m => (esBarra(m) ? 'Barra ' : 'Mesa ') + m.nro;
 const mesaN = (zonaId, nro, forma, cap, x, z, rot = 0) => ({ id: uid(), zonaId, nro, forma, cap, x, z, rot });
 
 function sedeBase() {
-  return { zonas: [], mesas: [], carta: [], staff: [], reservas: [], espera: [], visitas: [], cajas: [], zonaActual: null, simDia: null,
+  return { zonas: [], mesas: [], carta: [], staff: [], reservas: [], espera: [], visitas: [], cajas: [], insumos: [], movs: [], zonaActual: null, simDia: null,
     config: { servicios: [{ ini: '12:30', fin: '16:30' }, { ini: '19:30', fin: '23:45' }],
       umbrales: { sinPedido: 10, cocinaExtra: 5, servir: 3, cuenta: 8, limpieza: 8 } } };
 }
@@ -1405,7 +1407,9 @@ function renderCartParts() {
   const d = D(), q = CART.q.trim().toLowerCase();
   $('#cart-chips').innerHTML = CATS.map(x => `<button class="chip ${x === CART.cat && !q ? 'on' : ''}" data-act="cartCat" data-c="${x}">${x}</button>`).join('');
   const ps = d.carta.filter(p => p.activo !== false && (q ? p.nom.toLowerCase().includes(q) : p.cat === CART.cat));
-  $('#cart-prods').innerHTML = ps.map(p => `<button class="prod" data-act="cartAdd" data-id="${p.id}"><span>${esc(p.nom)}</span><b>${money(p.pre)}</b></button>`).join('') || '<span class="muted">Sin resultados</span>';
+  const stock = stockMap(invD(d));
+  $('#cart-prods').innerHTML = ps.map(p => { const ag = faltantes(d, p, (CART.items[p.id] || 0) + 1, stock).length > 0;
+    return `<button class="prod${ag ? ' agotado' : ''}" data-act="cartAdd" data-id="${p.id}"><span>${esc(p.nom)}${ag ? ' <i class="tag-ag">Agotado</i>' : ''}</span><b>${money(p.pre)}</b></button>`; }).join('') || '<span class="muted">Sin resultados</span>';
   const lines = Object.entries(CART.items).map(([id, q]) => ({ p: d.carta.find(x => x.id === id), q })).filter(x => x.p);
   const tot = sum(lines.map(l => l.p.pre * l.q));
   const ests = [...new Set(lines.map(l => estProd(l.p)))].map(e => ESTACIONES[e].toLowerCase());
@@ -1530,6 +1534,8 @@ function renderEspera(full) {
 
 /* ---------------- CAJA: turnos y cierre ---------------- */
 const cajaAbierta = d => (d.cajas ||= []).find(c => !c.cierre);
+// Estados antiguos no traen inventario.
+const invD = d => { d.insumos ||= []; d.movs ||= []; return d; };
 const quienSoy = () => NUBE ? (Nube.user?.email || 'usuario') : 'Este equipo';
 function pagosDeVisita(v) { return v.pagos?.length ? v.pagos : (v.t.pago ? [{ metodo: v.metodo || 'Efectivo', monto: (v.total || 0) + (v.propina || 0) }] : []); }
 function resumenCaja(d, c, hasta) {
@@ -1925,15 +1931,21 @@ const UI = {
   reservarMesa(el) { const id = el.dataset.id; irVista('reservas'); const pax = mesaById(D(), id).cap; $('#rs-pax').value = Math.min(pax, 2); opcionesMesaReserva(); $('#rs-mesa').value = id; $('#rs-nombre').focus(); },
   visitaProp(el) { const v = ACT.get(SEL); if (!v) return; const k = el.dataset.k; v[k] = k === 'pax' ? Math.max(1, +el.value) : el.value; changed(); },
   cartCat(el) { CART.cat = el.dataset.c; CART.q = ''; $('#cart-q').value = ''; renderCartParts(); },
-  cartAdd(el) { CART.items[el.dataset.id] = (CART.items[el.dataset.id] || 0) + 1; renderCartParts(); },
+  cartAdd(el) { const d = invD(D()), id = el.dataset.id, p = d.carta.find(x => x.id === id);
+    if (p && el.classList.contains('agotado')) { const f = faltantes(d, p, (CART.items[id] || 0) + 1, stockMap(d));
+      if (f.length && !confirm(`Sin stock suficiente de ${f.map(x => x.insumo.nombre).join(', ')}. ¿Agregar igual?`)) return; }
+    CART.items[id] = (CART.items[id] || 0) + 1; renderCartParts(); },
   cartQty(el) { const id = el.dataset.id; CART.items[id] = (CART.items[id] || 0) + +el.dataset.d; if (CART.items[id] <= 0) { delete CART.items[id]; delete CART.notas[id]; } renderCartParts(); },
   enviarPedido() {
     const d = D(), v = ACT.get(SEL); if (!v) return;
     const items = Object.entries(CART.items).map(([id, q]) => { const p = d.carta.find(x => x.id === id); const nota = (CART.notas[id] || '').trim(); return p && { pid: p.id, nom: p.nom, cat: p.cat, pre: p.pre, prep: p.prep, q, est: estProd(p), ...(nota ? { nota } : {}) }; }).filter(Boolean);
     if (!items.length) return;
     const now = Clock.now(), destinos = [];
-    for (const est of Object.keys(ESTACIONES)) { const its = items.filter(i => i.est === est); if (its.length) { A.pedido(v, its, now).est = est; destinos.push(ESTACIONES[est].toLowerCase()); } }
-    CART.items = {}; CART.notas = {}; changed(); renderDrawer(true); toast('Pedido enviado a ' + destinos.join(' y '));
+    invD(d); const antes = new Set(bajoMinimo(d, stockMap(d)).map(i => i.id));
+    for (const est of Object.keys(ESTACIONES)) { const its = items.filter(i => i.est === est); if (its.length) { const ped = A.pedido(v, its, now); ped.est = est; d.movs.push(...movsVenta(d, ped, quienSoy(), now)); destinos.push(ESTACIONES[est].toLowerCase()); } }
+    const bajos = bajoMinimo(d, stockMap(d)).filter(i => !antes.has(i.id));
+    CART.items = {}; CART.notas = {}; changed(); renderDrawer(true);
+    toast('Pedido enviado a ' + destinos.join(' y ') + (bajos.length ? ' · ⚠️ Queda poco: ' + bajos.map(i => i.nombre).join(', ') : ''));
   },
   pedListo(el) { const v = ctxVisita(el.dataset.v), p = v?.pedidos.find(p => p.id === el.dataset.p); if (p) { A.listo(p, Clock.now()); changed(); } },
   pedEntregar(el) { const v = ctxVisita(el.dataset.v), p = v?.pedidos.find(p => p.id === el.dataset.p); if (p) { A.entregar(p, Clock.now()); changed(); } },
@@ -1998,6 +2010,7 @@ const UI = {
   liberar() { const v = ACT.get(SEL); if (v) { A.liberar(v, Clock.now()); changed(); renderDrawer(true); } },
   limpiar() { const v = ACT.get(SEL); if (v) { A.limpiar(ACT, v, Clock.now()); changed(); renderDrawer(true); } },
   anularVisita(el) { if (!confirm('¿Anular esta visita? Se elimina del historial.')) return; const d = D(), v = d.visitas.find(x => x.id === el.dataset.id); if (!v) return;
+    invD(d).movs.push(...movsDevolucion(d, v.pedidos.map(p => p.id), Clock.now()));
     d.visitas = d.visitas.filter(x => x !== v); ACT.delete(v.mesaId);
     const r = d.reservas.find(r => r.id === v.reservaId); if (r) { r.estado = 'confirmada'; delete r.visitaId; }
     const e = d.espera.find(e => e.id === v.esperaId); if (e) { e.estado = 'esperando'; e.sentado = null; }
