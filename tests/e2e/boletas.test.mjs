@@ -133,3 +133,68 @@ test('una cuenta de $0 no genera boleta', async () => {
     assert.deepEqual(errores, []);
   } finally { await cerrar(); }
 });
+
+async function sinRed(ctx, p) { await p.evaluate(() => sessionStorage.setItem('MOCK_OFFLINE', '1')); await ctx.setOffline(true); }
+async function conRed(ctx, p) { await p.evaluate(() => sessionStorage.removeItem('MOCK_OFFLINE')); await ctx.setOffline(false); }
+
+test('si el proveedor falla, la boleta queda pendiente, el pago se guarda y se reintenta desde Caja', async () => {
+  const { page: p, errores, cerrar } = await abrirApp({ nube: true });
+  try {
+    await registrarYCrearLocal(p); await conectarOpenFactura(p);
+    await p.evaluate(() => { window.__bol.fallar = { status: 502, reintentar: true }; });
+    await p.click('[data-v="sala"]'); await sentarYPedir(p, 'Mesa Falla');
+    await p.click('[data-act="cobrar"]'); await p.waitForTimeout(600);
+    let v = await visita(p, 'Mesa Falla');
+    assert.ok(v.t.pago, 'el pago queda registrado'); assert.equal(v.boleta.estado, 'pendiente');
+    const t = await p.locator('#toast').innerText(); assert.match(t, /La boleta quedó pendiente/); assert.match(t, /se reintentará/);
+    assert.match(await p.locator('#boleta-ov').innerText(), /Quedó pendiente/);
+    await p.click('[data-act="bolCerrar"]'); await p.keyboard.press('Escape');
+    await p.click('[data-v="caja"]'); await p.waitForTimeout(300);
+    const caja = await p.locator('#bol-pendientes').innerText();
+    assert.match(caja, /Mesa Falla/); assert.match(caja, /ocupado/);
+    await p.evaluate(() => { window.__bol.fallar = null; });
+    await p.click('#bol-pendientes [data-act="bolReintentarTodas"]'); await p.waitForTimeout(800);
+    v = await visita(p, 'Mesa Falla');
+    assert.equal(v.boleta.estado, 'emitida'); assert.ok(v.boleta.folio > 0);
+    assert.equal(await p.locator('#bol-pendientes').count(), 0);
+    assert.deepEqual(errores, []);
+  } finally { await cerrar(); }
+});
+
+test('cerrar la caja con boletas pendientes avisa antes', async () => {
+  const { page: p, errores, cerrar } = await abrirApp({ nube: true });
+  try {
+    await registrarYCrearLocal(p); await conectarOpenFactura(p);
+    await p.click('[data-v="caja"]'); await p.click('[data-act="cajaAbrir"]'); await p.waitForTimeout(200);
+    await p.evaluate(() => { window.__bol.fallar = { status: 400, reintentar: false, error: 'Los montos no cuadran: MntNeto' }; });
+    await p.click('[data-v="sala"]'); await sentarYPedir(p, 'Mesa Pend');
+    await p.click('[data-act="cobrar"]'); await p.waitForTimeout(600);
+    await p.click('[data-act="bolCerrar"]'); await p.keyboard.press('Escape');
+    await p.click('[data-v="caja"]'); await p.waitForTimeout(300);
+    assert.match(await p.locator('#bol-pendientes').innerText(), /Los montos no cuadran/);
+    await p.fill('#cj-contado', '0');
+    p.removeAllListeners('dialog'); let msg = '';
+    p.once('dialog', d => { msg = d.message(); d.dismiss(); });
+    await p.click('[data-act="cajaCerrar"]'); await p.waitForTimeout(300);
+    assert.match(msg, /Quedan 1 boleta\(s\) pendiente\(s\)/);
+    assert.ok(await p.evaluate(() => SMR.S().sedes[SMR.S().sede].cajas.some(c => !c.cierre)), 'la caja sigue abierta');
+    assert.deepEqual(errores, []);
+  } finally { await cerrar(); }
+});
+
+test('sin internet la boleta queda pendiente y se emite sola al volver la red', async () => {
+  const { page: p, ctx, errores, cerrar } = await abrirApp({ nube: true });
+  try {
+    await registrarYCrearLocal(p); await conectarOpenFactura(p);
+    await p.click('[data-v="sala"]'); await sentarYPedir(p, 'Mesa SinRed');
+    await sinRed(ctx, p);
+    await p.click('[data-act="cobrar"]'); await p.waitForTimeout(600);
+    let v = await visita(p, 'Mesa SinRed');
+    assert.ok(v.t.pago); assert.equal(v.boleta.estado, 'pendiente');
+    assert.equal((await emitidos(p)).length, 0);
+    await conRed(ctx, p); await p.waitForTimeout(2500);
+    v = await visita(p, 'Mesa SinRed'); const em = await emitidos(p);
+    assert.equal(v.boleta.estado, 'emitida'); assert.equal(em.length, 1); assert.equal(em[0].llave, v.id + '-39');
+    assert.deepEqual(errores, []);
+  } finally { await cerrar(); }
+});

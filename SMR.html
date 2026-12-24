@@ -623,7 +623,7 @@ const Boletas = {
   doc(b) { return { tipo: b.tipo, fecha: fechaDe(b.ts), items: b.items, neto: b.neto, iva: b.iva, total: b.total,
     ...(b.receptor ? { receptor: b.receptor } : {}), ...(b.referencia ? { referencia: b.referencia } : {}), ...(b.correo ? { correo: b.correo } : {}) }; },
   // Emite el documento pendiente de una visita. Nunca lanza: si falla, queda pendiente con el motivo.
-  async emitir(v0) {
+  async emitir(v0, { silencio = false } = {}) {
     const id = v0.id, buscar = () => D().visitas.find(x => x.id === id) || v0, b0 = buscar().boleta;
     if (!b0 || b0.modo !== 'proveedor' || b0.estado === 'emitida' || Boletas.enCurso.has(id)) return false;
     Boletas.enCurso.add(id); Boletas.repintar(id);
@@ -634,8 +634,24 @@ const Boletas = {
       if (r.pdf) Boletas.pdfs.set(id, r.pdf); ok = true;
     } catch (e) {
       const b = buscar().boleta; if (b) Object.assign(b, { estado: 'pendiente', error: e.message, reintentar: e.reintentar !== false, intentos: (b.intentos || 0) + 1 });
+      if (!silencio) toast(`⏳ La boleta quedó pendiente: ${e.message}${e.reintentar !== false ? '' : '. Revísala en Caja'}. El pago ya está registrado.`);
     } finally { Boletas.enCurso.delete(id); }
     changed(); Boletas.repintar(id); return ok;
+  },
+  pendientes: d => (d.visitas || []).filter(v => v.boleta?.modo === 'proveedor' && v.boleta.estado !== 'emitida'),
+  // Reintenta las pendientes una por una (OpenFactura acepta 3 consultas por segundo).
+  // todas=false: solo las que fallaron por algo pasajero (red, proveedor ocupado), como hacen los reintentos automáticos.
+  async reintentar(todas = true) {
+    if (Boletas.corriendo || !NUBE || !Nube.sb || !S.sede) return 0;
+    Boletas.corriendo = true; let n = 0;
+    try { for (const v of Boletas.pendientes(D())) {
+      if (!todas && v.boleta.reintentar === false) continue;
+      if (navigator.onLine === false) break;
+      if (await Boletas.emitir(v, { silencio: true })) n++;
+      await espera(400);
+    } } finally { Boletas.corriendo = false; }
+    if (n && $('#v-caja') && !$('#v-caja').hidden) renderCaja();
+    return n;
   },
   repintar(id) { const ov = $('#boleta-ov'); if (Boletas.ovId === id && ov && !ov.hidden) { const v = D().visitas.find(x => x.id === id); if (v) verBoleta(v); } },
   descargar(nombre, b64) { const bin = atob(b64), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
@@ -1645,10 +1661,17 @@ function resumenCaja(d, c, hasta) {
   return { V, porMedio, ventas: sum(V.map(v => v.total || 0)), propinas: sum(V.map(v => v.propina || 0)), boletas: V.filter(v => v.boleta).length,
     egresos, esperado: (c.fondo || 0) + porMedio.Efectivo - egresos };
 }
+function tarjetaPendientes(d) {
+  const P = Boletas.pendientes(d); if (!P.length) return '';
+  return `<div class="card" id="bol-pendientes" style="margin-bottom:16px;border-color:#fdba74"><div class="row" style="justify-content:space-between"><h3>⏳ Boletas pendientes de emitir (${P.length})</h3><button class="btn sm pri" data-act="bolReintentarTodas">Reintentar todas</button></div>
+    <p class="sub">El pago de estas cuentas ya está registrado. Las que fallaron por internet o por el proveedor se reintentan solas cada pocos minutos.</p>
+    <table class="t"><tbody>${P.map(v => `<tr><td>${hhmm(v.boleta.ts)}</td><td>${esc(v.nombre || 'Mesa')}</td><td class="n mono">${money(v.boleta.total)}</td><td style="font-size:12px">${esc(v.boleta.error || 'En cola')}</td>
+      <td class="n"><button class="btn sm" data-act="bolVer" data-v="${v.id}">${v.boleta.reintentar === false ? 'Revisar' : 'Ver'}</button></td></tr>`).join('')}</tbody></table></div>`;
+}
 function renderCaja() {
   const d = D(), now = Clock.now(), c = cajaAbierta(d);
   const hist = (d.cajas || []).filter(x => x.cierre).sort((a, b) => b.apertura - a.apertura);
-  let h = '';
+  let h = tarjetaPendientes(d);
   if (!c) h += `<div class="card" style="max-width:520px"><h3>Abrir caja</h3><p class="sub">Registra el efectivo con que parte el turno. Desde ese momento, cada cobro suma a esta caja.</p>
     <div class="form"><label class="f">Fondo inicial en efectivo<input class="in mono" id="cj-fondo" type="number" min="0" value="0"></label></div>
     <button class="btn pri" style="margin-top:10px" data-act="cajaAbrir">💵 Abrir caja</button></div>`;
@@ -2074,7 +2097,7 @@ const UI = {
     const id = el.dataset.s;
     if (NUBE) {
       el.disabled = true; const h = el.querySelector('small'); if (h) h.textContent = 'Cargando…';
-      try { await Nube.cargarLocal(id); }
+      try { await Nube.cargarLocal(id); setTimeout(() => Boletas.reintentar(false), 3000); }
       catch (e) { console.error(e); toast('No se pudo cargar el local: ' + (e.message || e)); el.disabled = false; if (h) h.textContent = 'Reintentar'; return; }
     }
     S.sede = id; aplicarTema(); $('#sede-nombre').textContent = SEDES[S.sede].nombre;
@@ -2155,6 +2178,7 @@ const UI = {
   cajaRetiro() { const c = cajaAbierta(D()); if (!c) return; const monto = Math.round(+$('#cj-ret-monto').value), motivo = $('#cj-ret-motivo').value.trim() || 'Retiro'; if (!(monto > 0)) { toast('Ingresa un monto'); return; }
     (c.movs ||= []).push({ ts: Clock.now(), monto, motivo }); changed(); renderCaja(); },
   cajaCerrar() { const d = D(), c = cajaAbierta(d); if (!c) return; const v = $('#cj-contado').value; if (v === '') { toast('Ingresa el efectivo contado'); return; }
+    const np = Boletas.pendientes(d).length; if (np && !confirm(`Quedan ${np} boleta(s) pendiente(s) de emitir. Se seguirán reintentando solas después del cierre. ¿Cerrar la caja igual?`)) return;
     const now = Clock.now(), r = resumenCaja(d, c, now);
     Object.assign(c, { cierre: now, contado: Math.round(+v), nota: $('#cj-nota').value.trim(), cerradaPor: quienSoy(), res: { ventas: r.ventas, propinas: r.propinas, esperado: r.esperado, porMedio: r.porMedio, cuentas: r.V.length, boletas: r.boletas, egresos: r.egresos } });
     changed(); renderCaja(); const dif = c.contado - r.esperado; toast(dif ? `Caja cerrada · ${dif > 0 ? 'sobran' : 'faltan'} ${money(Math.abs(dif))}` : 'Caja cerrada · cuadra perfecto'); },
@@ -2240,6 +2264,9 @@ const UI = {
     if (!rut) { toast('RUT no válido: revisa los números y el dígito verificador'); return; }
     try { PAGO.receptor = await Boletas.fn('contribuyente', { rut }); PAGO.rut = rut; if (v) renderPago(v); }
     catch (e) { if (e.reintentar) { PAGO.manual = true; if (v) renderPago(v); toast('No pude buscar el RUT ahora. Escribe los datos de la empresa a mano.'); } else toast('⚠️ ' + e.message); } },
+  async bolReintentarTodas(el) { el.disabled = true; const n = await Boletas.reintentar(true); const q = Boletas.pendientes(D()).length;
+    toast(q ? `Se emitieron ${n}; quedan ${q} pendiente(s)` : `✅ Listo: se emitieron ${n} boleta(s)`); renderCaja(); },
+  bolVer(el) { const v = D().visitas.find(x => x.id === el.dataset.v); if (v) verBoleta(v); },
   async bolReintentar(el) { const v = D().visitas.find(x => x.id === el.dataset.v); if (v && !(await Boletas.emitir(v))) toast('⚠️ ' + (v.boleta?.error || 'No se pudo emitir')); },
   bolFolioExt(el) { const v = D().visitas.find(x => x.id === el.dataset.v); if (!v?.boleta) return; const n = Math.round(+el.value); v.boleta.folio = n > 0 ? n : null; changed(); verBoleta(v); },
   async bolPdf(el) { const v = D().visitas.find(x => x.id === el.dataset.v), b = v?.boleta; if (!b?.token) return;
@@ -2512,7 +2539,7 @@ const Nube = {
     const r = guardarRespaldo(localStorage, this.user.id, this.local.id, { d: D(), snap: [...this.snap], cfgSnap: this.cfgSnap, rol: this.rol, local: this.local, negocio: this.negocio });
     if (!r.ok && !this.avisoCuota) { this.avisoCuota = true; toast('⚠️ El equipo no tiene espacio para la copia sin internet. Aforia sigue sincronizando con la nube.'); }
   },
-  async reconectar() { if (!this.local || !S.sede) return; this.estuvoSinRed = true; await this.enviar(); },
+  async reconectar() { if (!this.local || !S.sede) return; this.estuvoSinRed = true; await this.enviar(); Boletas.reintentar(false); },
   // Después de volver la red y subir lo pendiente, trae lo que otros equipos hicieron mientras tanto.
   // Mezcla fila por fila con remoto() (igual que el tiempo real) en vez de reemplazar el estado:
   // así no se pierde lo que se haga en este equipo mientras se descargan los datos.
@@ -2870,6 +2897,7 @@ window.addEventListener('beforeunload', ev => {
 init3D();
 setInterval(() => { tickReloj(); if (S.sede) tickTimers(); }, 1000);
 setInterval(simTick, 250);
+setInterval(() => { if (S.sede && NUBE && Boletas.pendientes(D()).length) Boletas.reintentar(false); }, 180000);
 let lastDay = dkey(Clock.now());
 setInterval(() => { if (!S.sede) return; if (cerrarVisitasViejas()) changed(); const f = dkey(Clock.now()); if (f !== lastDay) { lastDay = f; RES_FECHA = f; refrescarUI(); } if (VISTA === 'sala') renderSala(); else if (VISTA === 'espera' || VISTA === 'reservas') RENDER[VISTA](false); }, 5000);
 $('#sim-speed').value = String(Clock.speed);
