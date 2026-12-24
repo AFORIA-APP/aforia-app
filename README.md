@@ -31,6 +31,7 @@ Exportación CSV (separador `;`, listo para Excel) de visitas, ítems, reservas 
 - **Cocina (KDS)**: pedidos en preparación y listos para servir, con alertas por tiempo de preparación.
 - **Inventario**: insumos con stock, mínimo y costo; compras, mermas, ajustes y conteo físico. Cada producto puede tener receta: al enviar el pedido a cocina o barra se descuentan sus insumos, y si no alcanza aparece "Agotado" en la comanda.
 - **Boleta y factura electrónica**: tres modos a elección del local: prueba, "emito en otro sistema" (se anota el N°) o "conectar mi proveedor" (hoy OpenFactura). Con proveedor, al cobrar sale la boleta o la factura (el RUT de la empresa completa sus datos solo) y se anula con nota de crédito. Si falla o no hay internet, el pago se guarda y la boleta queda pendiente hasta emitirse, sin duplicarse. Guía: `docs/BOLETA-ELECTRONICA.md`.
+- **Pedido por QR**: cada mesa tiene su QR; el cliente ve la carta y pide desde su celular, y el garzón confirma, ajusta o rechaza antes de que llegue a cocina. Código de mesa, cambios y cancelación mientras espera, alertas de pedidos raros, llamar al garzón y pedir la cuenta. Guía en `docs/PEDIDO-QR.md`.
 - **Analítica**: todos los indicadores por rango de fechas, incluido el costo y el margen de cada producto con receta.
 - **Configuración**: carta (precio y tiempo de preparación), meseros, horario, umbrales, respaldo y restauración en JSON, y datos de demostración.
 
@@ -59,6 +60,7 @@ Abre `SMR.html` (o `index.html`) en un navegador moderno. Three.js y supabase-js
    - Si tu proyecto se creó antes de la caja (diciembre de 2026), ejecuta también `supabase/migraciones/002_cajas.sql` para guardar los turnos de caja en la nube.
    - Para guardar el inventario en la nube, ejecuta también `supabase/migraciones/004_inventario.sql`. Sin ella, el inventario queda solo en el equipo donde se registra.
    - Para la boleta y factura electrónica real, ejecuta `supabase/migraciones/005_boletas.sql` y publica la función `aforia-boletas`: los pasos están en `docs/BOLETA-ELECTRONICA.md`.
+   - Para el pedido por QR, ejecuta `supabase/migraciones/006_mesa_qr.sql` y publica la función `aforia-mesa` sin verificación de JWT: los pasos están en `docs/PEDIDO-QR.md`.
    - Para conectar máquinas de tarjetas (Mercado Pago Point o Transbank POS Integrado), sigue `docs/MAQUINAS-DE-TARJETAS.md`.
 2. En **Authentication → URL Configuration**, pon como *Site URL* la dirección donde publicas la app (por ejemplo la de GitHub Pages).
 3. En **Project Settings → API** copia la *Project URL* y la clave pública (*anon* o *publishable*) en `config.js`. Nunca uses la clave `service_role` / `secret`: esa da acceso total y no debe estar en el navegador.

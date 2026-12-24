@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { codigoMesa, alertasSolicitud, pendientesDe } from '../../js/solicitudes.js';
+import { codigoMesa, alertasSolicitud, pendientesDe, resumenQR } from '../../js/solicitudes.js';
 
 const MIN = 60_000;
 const sol = (items, extra = {}) => ({ id: 's' + Math.random(), tipo: 'pedido', estado: 'pendiente', ts: 100 * MIN, visitaId: 'v1', items, ...extra });
@@ -36,4 +36,32 @@ test('pendientesDe devuelve las pendientes de la visita, de cualquier tipo y en 
   const d = { solicitudes: [sol([], { id: 'b', ts: 3 }), sol([], { id: 'a', ts: 1, tipo: 'mozo' }), sol([], { id: 'c', estado: 'confirmada' }), sol([], { id: 'd', visitaId: 'v2' })] };
   assert.deepEqual(pendientesDe(d, 'v1').map(s => s.id), ['a', 'b']);
   assert.deepEqual(pendientesDe({}, 'v1'), []);
+});
+
+test('resumenQR cuenta pedidos, motivos, tiempos y llamados del período', () => {
+  const T = 1000 * MIN;
+  const sols = [
+    sol([it('a', 1)], { estado: 'confirmada', ts: T, resuelta: T + 2 * MIN, pedidoId: 'p1' }),
+    sol([it('a', 1)], { estado: 'confirmada', ts: T + 10 * MIN, resuelta: T + 14 * MIN, pedidoId: 'p2' }),
+    sol([it('a', 1)], { estado: 'rechazada', ts: T + 20 * MIN, resuelta: T + 21 * MIN, motivo: 'Pedido duplicado' }),
+    sol([it('a', 1)], { estado: 'rechazada', ts: T + 30 * MIN, resuelta: T + 31 * MIN, motivo: 'Otro (sin stock de vasos)' }),
+    sol([it('a', 1)], { estado: 'rechazada', ts: T + 40 * MIN, resuelta: T + 41 * MIN, motivo: 'Pedido duplicado' }),
+    sol([it('a', 1)], { estado: 'cancelada', ts: T + 50 * MIN, resuelta: T + 51 * MIN }),
+    sol([it('a', 1)], { estado: 'pendiente', ts: T + 55 * MIN }),
+    sol([], { tipo: 'mozo', estado: 'atendida', ts: T, resuelta: T + 3 * MIN }),
+    sol([], { tipo: 'cuenta', estado: 'pendiente', ts: T + 5 * MIN }),
+    sol([it('a', 1)], { estado: 'confirmada', ts: T - 60 * MIN, resuelta: T - 59 * MIN }),
+  ];
+  const pedidos = [{ origen: 'qr', ts: T + 3 * MIN }, { origen: 'qr', ts: T + 15 * MIN }, { ts: T + 20 * MIN }, { ts: T + 25 * MIN }, { origen: 'qr', ts: T - 50 * MIN }];
+  const r = resumenQR(sols, pedidos, T, T + 120 * MIN);
+  assert.deepEqual([r.solicitudes, r.confirmadas, r.rechazadas, r.canceladas], [7, 2, 3, 1]);
+  assert.equal(r.pctQR, 50);
+  assert.equal(r.confirmacionMs, 3 * MIN);
+  assert.deepEqual(r.porMotivo, [{ motivo: 'Pedido duplicado', n: 2 }, { motivo: 'Otro', n: 1 }]);
+  assert.equal(r.llamados, 2); assert.equal(r.atencionMs, 3 * MIN);
+});
+
+test('resumenQR sin datos no divide por cero', () => {
+  const r = resumenQR([], [], 0, 1);
+  assert.deepEqual([r.solicitudes, r.pctQR, r.confirmacionMs, r.atencionMs, r.llamados], [0, 0, null, null, 0]);
 });

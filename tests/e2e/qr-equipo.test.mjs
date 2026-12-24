@@ -193,3 +193,24 @@ test('sin código, el panel no lo muestra y el celular pide sin código', async 
     assert.deepEqual(errores, []);
   } finally { await cerrar(); }
 });
+
+test('Analítica muestra los pedidos por QR', async () => {
+  const { page: p, cel, errores, cerrar } = await preparar();
+  try {
+    const info = await sentarMesa(p);
+    const a = await pedirDesdeCelular(cel, info, [{ pid: info.prod[0], q: 1 }]);
+    await p.waitForSelector(`[data-act="solConfirmar"][data-s="${a.solicitud.id}"]`, { timeout: 3000 });
+    await p.click(`[data-act="solConfirmar"][data-s="${a.solicitud.id}"]`); await p.waitForTimeout(600); await sincronizado(p);
+    const b = await pedirDesdeCelular(cel, info, [{ pid: info.prod[1], q: 1 }]);
+    await p.waitForSelector(`[data-act="solRechazar"][data-s="${b.solicitud.id}"]`, { timeout: 3000 });
+    await p.click(`[data-act="solRechazar"][data-s="${b.solicitud.id}"]`);
+    await p.click('#solrech-ov label:has(input[value="Mesa equivocada"])'); await p.click('[data-act="solRechazarConfirmar"]'); await p.waitForTimeout(600);
+    await p.keyboard.press('Escape'); await p.click('[data-v="analitica"]'); await p.waitForTimeout(400);
+    const card = await p.locator('#an-qr').innerText();
+    assert.match(card, /Pedidos por QR/);
+    assert.match(card, /Solicitudes\s*2/i); assert.match(card, /Confirmadas\s*1/i);
+    assert.match(card, /Mesa equivocada\s*1/);
+    assert.match(card, /100\s*%/, 'el único pedido de la cocina vino del QR');
+    assert.deepEqual(errores, []);
+  } finally { await cerrar(); }
+});

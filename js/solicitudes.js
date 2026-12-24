@@ -23,3 +23,20 @@ export function alertasSolicitud(sol, { pax = 1, otras = [], agotados = new Set(
 }
 
 export const pendientesDe = (d, visitaId) => (d.solicitudes || []).filter(s => s.visitaId === visitaId && s.estado === 'pendiente').sort((a, b) => a.ts - b.ts);
+
+// Resumen para Analítica de lo pedido por QR en el período [t0, t1).
+export function resumenQR(sols, pedidos, t0, t1) {
+  const en = x => x.ts >= t0 && x.ts < t1, prom = xs => xs.length ? Math.round(xs.reduce((a, b) => a + b, 0) / xs.length) : null;
+  const S = (sols || []).filter(en), P = S.filter(s => s.tipo === 'pedido'), L = S.filter(s => s.tipo !== 'pedido');
+  const est = e => P.filter(s => s.estado === e), ped = (pedidos || []).filter(en);
+  const motivos = new Map();
+  for (const s of est('rechazada')) { const m = String(s.motivo || 'Sin motivo').replace(/ \(.*\)$/, ''); motivos.set(m, (motivos.get(m) || 0) + 1); }
+  const resueltas = xs => xs.filter(s => s.resuelta).map(s => s.resuelta - s.ts);
+  return {
+    solicitudes: P.length, confirmadas: est('confirmada').length, rechazadas: est('rechazada').length, canceladas: est('cancelada').length,
+    pctQR: ped.length ? Math.round(ped.filter(p => p.origen === 'qr').length / ped.length * 100) : 0,
+    confirmacionMs: prom(resueltas(est('confirmada'))),
+    porMotivo: [...motivos].map(([motivo, n]) => ({ motivo, n })).sort((a, b) => b.n - a.n),
+    llamados: L.length, atencionMs: prom(resueltas(L.filter(s => s.estado === 'atendida'))),
+  };
+}

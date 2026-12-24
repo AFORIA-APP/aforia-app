@@ -403,7 +403,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { movsVenta, movsDevolucion, movsDevolucionItem, resumenMermas, stockMap, faltantes, bajoMinimo, costoProducto, consumoPeriodo, normalizarCantidad } from './js/inventario.js';
 import { armarDocumento, normalizarRut } from './js/dte.js';
-import { codigoMesa, alertasSolicitud, pendientesDe } from './js/solicitudes.js';
+import { codigoMesa, alertasSolicitud, pendientesDe, resumenQR } from './js/solicitudes.js';
 import { guardarRespaldo, leerRespaldo, guardarCuenta, leerCuenta, borrarDeOtros, esErrorDeRed } from './js/respaldo.js';
 
 /* =====================================================================
@@ -1976,6 +1976,13 @@ function verReceta() {
 function textoCostoReceta(d, p) { const costo = costoProducto(d, p), mg = (p.pre || 0) - costo;
   return `Costo ${money(costo)} · Precio ${money(p.pre)} · Margen ${money(mg)} (${p.pre ? Math.round(mg / p.pre * 100) : 0}%)`; }
 const nLineas = p => (p.receta || []).filter(l => l.insumoId && l.cant).length;
+function tarjetaQR(d, t0, t1, tile) {
+  if (!NUBE) return '';
+  const r = resumenQR(d.solicitudes, d.visitas.flatMap(v => v.pedidos), t0, t1);
+  return `<div class="card span2" id="an-qr"><h3>Pedidos por QR</h3><p class="sub">Lo que los clientes pidieron desde su celular y cómo respondió el equipo. Muchos rechazos por un mismo motivo indican algo que corregir en la carta o en el QR de una mesa.</p>
+    <div class="kpis" style="margin-bottom:8px">${tile('Solicitudes', r.solicitudes)}${tile('Confirmadas', r.confirmadas, `${r.rechazadas} rechazadas · ${r.canceladas} canceladas por el cliente`)}${tile('Pedidos que vinieron del QR', r.pctQR + ' %', 'del total de pedidos del período')}${tile('Tiempo hasta confirmar', dur(r.confirmacionMs), 'promedio')}${tile('Llamados al garzón', r.llamados, r.atencionMs != null ? 'atendidos en ' + dur(r.atencionMs) : '')}</div>
+    ${r.porMotivo.length ? `<table class="t"><thead><tr><th>Rechazos por motivo</th><th class="n">Veces</th></tr></thead><tbody>${r.porMotivo.map(x => `<tr><td>${esc(x.motivo)}</td><td class="n">${x.n}</td></tr>`).join('')}</tbody></table>` : `<p class="muted">${r.solicitudes ? 'Sin rechazos en este período.' : 'Aún no hay pedidos por QR en este período. Imprime los QR en Configuración.'}</p>`}</div>`;
+}
 function tarjetaDevoluciones(d, t0, t1, tile) {
   const devs = d.visitas.flatMap(v => v.pedidos.flatMap(p => (p.devs || []).map(x => ({ ...x, mesero: v.meseroId })))).filter(x => x.ts >= t0 && x.ts < t1);
   const mer = resumenMermas(invD(d), t0, t1);
@@ -2076,6 +2083,7 @@ function renderAnalitica() {
               ${P.map(x => `<tr><td>${esc(x.p.nom)}</td><td class="n mono">${money(x.p.pre)}</td><td class="n mono">${money(x.c)}</td><td class="n mono">${money(x.m)}</td><td class="n mono ${x.mp < 0.6 ? 'inv-bajo' : ''}">${Math.round(x.mp * 100)}%</td></tr>`).join('')}</tbody></table>`
               : '<p class="muted">Agrega recetas en Configuración → Carta para ver el costo y margen de cada producto.</p>'); })()}</div>
       ${tarjetaDevoluciones(d, tsDe(desde, '00:00'), tsDe(hasta, '00:00') + 86400000, tile)}
+      ${tarjetaQR(d, tsDe(desde, '00:00'), tsDe(hasta, '00:00') + 86400000, tile)}
     </div>`;
 }
 
