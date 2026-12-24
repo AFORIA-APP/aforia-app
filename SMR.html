@@ -1503,6 +1503,9 @@ function avisoSolicitud(d, s) {
   toast(`🔔 ${nomMesa(m)}: ${s.tipo === 'pedido' ? 'nuevo pedido por QR' : s.tipo === 'mozo' ? 'llaman al garzón' : 'piden la cuenta'}`);
 }
 // Llama a la función segura aforia-mesa como equipo del local (confirmar, rechazar, atender).
+// Librería de QR (MIT), solo cuando se imprimen.
+let QRLIB = null;
+const cargarQR = () => QRLIB ||= new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'js/vendor/qrcode.js'; s.onload = ok; s.onerror = () => { QRLIB = null; no(new Error('qr')); }; document.head.append(s); });
 const Mesa = {
   async fn(accion, extra = {}) {
     const falla = (m, x = {}) => Object.assign(new Error(m), x);
@@ -2156,6 +2159,9 @@ function renderConfig() {
       <button class="btn pri" style="margin-top:10px" data-act="marcaGuardar">Guardar marca</button></div>
     <div class="card"><h3>Equipo y accesos</h3><p class="sub">Invita por correo y asigna un rol: cada rol ve solo lo que necesita.</p><div id="cfg-equipo" class="muted">Cargando…</div></div>` : ''}
     ${tarjetaBoleta(d)}
+    <div class="card" id="cfg-qr"><h3>Pedidos por QR</h3><p class="sub">Cada mesa tiene su QR: el cliente ve la carta y pide desde su celular. Nada llega a cocina hasta que el garzón lo confirma.</p>
+      ${NUBE ? `<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;cursor:pointer"><input type="checkbox" id="qr-codigo" data-chg="qrCodigo" ${d.config.qrCodigo !== false ? 'checked' : ''}> <span><b>Pedir código a la mesa</b><br><span class="muted">Al sentar a los clientes, el garzón les dice un código de 4 números. Así nadie puede pedir desde fuera del local o con una foto del QR.</span></span></label>
+      <button class="btn pri" style="margin-top:10px" data-act="qrImprimir">🖨 Imprimir QR de las mesas</button>` : '<p class="muted">Necesita iniciar sesión: los pedidos por QR funcionan con el modo nube.</p>'}</div>
     <div class="card span2"><h3>Máquina de tarjetas</h3><p class="sub">Conecta la máquina del local para que el monto aparezca solo en ella. El garzón no digita nada y el pago queda registrado con su N° de operación.</p>
       <div class="form"><label class="f">Proveedor<select class="in" data-chg="posProv">${Object.entries(PROV_POS).map(([k, l]) => `<option value="${k}" ${k === cfgPOS(d).proveedor ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
       ${cfgPOS(d).proveedor === 'transbank' ? `<p class="muted" style="font-size:12px;margin-top:8px">Requiere una máquina <b>POS Integrado</b> de Transbank conectada por USB al computador de la caja, con el programa gratuito <b>“Agente POS”</b> de Transbank instalado. Cada computador se configura en <b>Caja → Máquina de tarjetas</b>.</p>` : ''}
@@ -2351,6 +2357,7 @@ const UI = {
     finally { Maquina.ocupada = false; } },
   maqCancelar() { verMaquina('Cancelando…'); Maquina.cancelar(); },
   maqCerrar() { $('#maq-ov').hidden = true; },
+  qrCodigo(el) { D().config.qrCodigo = el.checked; changed(); toast(el.checked ? 'Se pedirá el código de la mesa' : 'El QR ya no pedirá código'); },
   posProv(el) { cfgPOS(D()).proveedor = el.value; Maquina.posMsg = ''; Maquina.terms = null; changed(); renderConfig(); },
   posEquipo(el) { EquipoPOS.set({ [el.dataset.k]: el.value.trim() }); Maquina.tbkPuerto = null; Maquina.posMsg = ''; toast('Guardado en este equipo'); },
   async posProbar() { Maquina.posMsg = 'Probando…'; Maquina.terms = null; renderCaja();
@@ -2407,6 +2414,23 @@ const UI = {
     if (rehacer) { const { nota, ...resto } = it, ped = A.pedido(v, [{ ...resto, q, nota: 'Reposición: ' + motivo }], ts); ped.est = p.est || it.est; d.movs.push(...movsVenta(d, ped, usuario, ts)); dev.reposicion = ped.id; }
     UI.devolverCerrar(); changed(); renderDrawer(true);
     toast(`↩ ${q}× ${it.nom} devuelto${destino === 'merma' ? ' · registrado como merma' : ' · los insumos volvieron al inventario'}${rehacer ? ' · se envió uno nuevo' : ''}`); },
+  async qrImprimir() {
+    const d = D(), w = window.open('', '_blank'); if (!w) { toast('Permite las ventanas emergentes para imprimir'); return; }
+    const local = SEDES[S.sede]?.nombre || 'Local';
+    try { await cargarQR(); } catch { w.close(); toast('No se pudo preparar los QR; revisa la conexión'); return; }
+    const svg = t => { const q = qrcode(0, 'M'); q.addData(t); q.make(); return q.createSvgTag({ cellSize: 4, margin: 2, scalable: true }); };
+    const url = m => { const u = new URL('mesa.html', location.href); u.search = new URLSearchParams({ l: Nube.local.id, m: m.id }); return u.href; };
+    w.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"><title>QR de las mesas · ${esc(local)}</title><style>
+      body{font-family:system-ui,sans-serif;margin:20px;color:#0f172a}.top{display:flex;gap:12px;align-items:center;margin-bottom:16px}
+      .hoja{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}.qr{border:1.5px dashed #94a3b8;border-radius:14px;padding:14px;text-align:center;break-inside:avoid}
+      .qr .cod svg{width:100%;max-width:200px;height:auto}.qr b{display:block;font-size:20px;margin-top:4px}.qr .l{font-size:12px;color:#475569}.qr .e{font-size:14px;font-weight:600;margin-top:4px}
+      button{font:inherit;font-weight:600;white-space:nowrap;padding:8px 14px;border-radius:10px;border:1px solid #1d4ed8;background:#1d4ed8;color:#fff;cursor:pointer}
+      @media print{.top{display:none}body{margin:0}}</style></head><body>
+      <div class="top"><button onclick="print()">🖨 Imprimir</button><span>Recorta cada QR y ponlo en su mesa. Si mueves o creas mesas, vuelve a imprimir la de esa mesa.</span></div>
+      <div class="hoja">${d.mesas.map(m => `<div class="qr" data-url="${esc(url(m))}"><div class="cod">${svg(url(m))}</div><b>${esc(m.nombre || nomMesa(m))}</b><div class="e">📱 Escanea para pedir</div><div class="l">${esc(local)}</div></div>`).join('')}</div>
+      </body></html>`);
+    w.document.close();
+  },
   qrAviso() { const s = solPend(D())[0]; if (s) abrirMesa(s.mesaId); },
   solMenos(el) { UI.solAjustar(el, it => { it.q = Math.max(1, it.q - 1); }); },
   solMas(el) { UI.solAjustar(el, it => { it.q = Math.min(10, it.q + 1); }); },
