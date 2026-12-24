@@ -1716,7 +1716,7 @@ function renderInventario() {
       <td>${adm && !INV.conteo ? `<button class="btn sm" data-act="insEditar" data-id="${i.id}">✏️</button>` : ''}</td></tr>`; }).join('');
   const ult = [...d.movs].sort((a, b) => b.ts - a.ts).slice(0, 50), nomIns = id => d.insumos.find(i => i.id === id);
   const TIPOS = { compra: 'Compra', venta: 'Venta', merma: 'Merma', ajuste: 'Ajuste', devolucion: 'Devolución' };
-  const aviso = Nube.faltan?.has?.('movimientos') ? '<p class="sub" style="color:#b45309">⚠️ Falta ejecutar supabase/migraciones/004_inventario.sql: el inventario queda solo en este equipo.</p>' : '';
+  const aviso = NUBE && Nube.faltan?.has('insumos') ? '<p class="sub" style="color:#b45309">⚠️ El inventario se guarda solo en este equipo hasta ejecutar supabase/migraciones/004_inventario.sql</p>' : '';
   $('#v-inventario').innerHTML = `${aviso}<div class="grid g2">
     <div class="card span2"><h3>Insumos</h3><p class="sub">El stock es la suma de compras, ventas, mermas, ajustes y devoluciones. Las ventas se descuentan al enviar el pedido a cocina o barra según la receta de cada producto.</p>
       <table class="t" id="inv-tabla"><thead><tr><th>Insumo</th><th class="n">Stock</th><th>Unidad</th><th class="n">Mínimo</th><th class="n">Costo / unidad</th><th class="n">Valor del stock</th><th></th></tr></thead>
@@ -2185,8 +2185,12 @@ const UI = {
 const ROLES = { dueno: 'Dueño', admin: 'Administrador', cajero: 'Cajero', anfitrion: 'Anfitrión', mesero: 'Mesero', cocina: 'Cocina / Barra' };
 const TODAS_VISTAS = ['sala', 'reservas', 'espera', 'cocina', 'barra', 'caja', 'inventario', 'analitica', 'config'];
 const VISTAS_ROL = { dueno: TODAS_VISTAS, admin: TODAS_VISTAS, cajero: ['sala', 'reservas', 'espera', 'cocina', 'barra', 'caja', 'inventario', 'analitica'], anfitrion: ['sala', 'reservas', 'espera'], mesero: ['sala', 'espera', 'cocina', 'barra'], cocina: ['cocina', 'barra'] };
-const COLECCIONES = [['zonas', 'zonas'], ['mesas', 'mesas'], ['carta', 'productos'], ['staff', 'personal'], ['reservas', 'reservas'], ['espera', 'espera'], ['visitas', 'visitas'], ['cajas', 'cajas']];
+const COLECCIONES = [['zonas', 'zonas'], ['mesas', 'mesas'], ['carta', 'productos'], ['staff', 'personal'], ['reservas', 'reservas'], ['espera', 'espera'], ['visitas', 'visitas'], ['cajas', 'cajas'], ['insumos', 'insumos'], ['movs', 'movimientos']];
 const TABLAS_CONFIG = ['zonas', 'mesas', 'productos', 'personal'];
+// Tablas que el local lee y escribe, y las opcionales: si su migración no se ha ejecutado, la app sigue
+// funcionando y esos datos quedan en la copia de este equipo.
+const TABLAS_LOCAL = ['zonas', 'mesas', 'productos', 'personal', 'reservas', 'espera', 'visitas', 'pedidos', 'cajas', 'insumos', 'movimientos'];
+const OPCIONALES = { cajas: '002_cajas.sql', insumos: '004_inventario.sql', movimientos: '004_inventario.sql' };
 const COL_DE = Object.fromEntries(COLECCIONES.map(([c, t]) => [t, c]));
 const esAdmin = () => !NUBE || ['dueno', 'admin'].includes(Nube.rol);
 const vistasRol = () => NUBE ? (VISTAS_ROL[Nube.rol] || ['sala']) : TODAS_VISTAS;
@@ -2251,7 +2255,7 @@ function elegirPlantilla(nombre) {
 
 const Nube = {
   sb: null, user: null, miembros: [], locales: [], local: null, rol: null, negocio: null,
-  snap: new Map(), cfgSnap: '', canal: null, timer: null, enviando: false, otraVez: false, pendPed: new Map(),
+  snap: new Map(), faltan: new Set(), cfgSnap: '', canal: null, timer: null, enviando: false, otraVez: false, pendPed: new Map(),
 
   async iniciar() {
     $('#splash-in').innerHTML = `<h1>afor<span>ia</span><i></i></h1><p>Conectando…</p>`;
@@ -2296,7 +2300,7 @@ const Nube = {
     for (let a = 0; ; a += 1000) {
       const { data, error } = await this.sb.from(t).select('*').eq('local_id', localId).range(a, a + 999);
       if (error && esErrorDeRed(error)) throw error;
-      if (error && t === 'cajas') { this.sinCajas = true; console.warn('Falta la tabla "cajas": ejecuta supabase/migraciones/002_cajas.sql'); return []; }
+      if (error && OPCIONALES[t]) { if (!this.faltan.has(t)) console.warn(`Falta la tabla "${t}": ejecuta supabase/migraciones/${OPCIONALES[t]}`); this.faltan.add(t); return []; }
       if (error) throw error;
       out.push(...data); if (data.length < 1000) break;
     }
@@ -2308,8 +2312,8 @@ const Nube = {
     this.local = loc; this.rol = mem.rol; this.negocio = mem.negocios; this.snap = new Map(); this.pendPed = new Map();
     const d = sedeBase();
     if (loc.config && Object.keys(loc.config).length) d.config = { ...d.config, ...loc.config };
-    this.sinCajas = false;
-    const tablas = ['zonas', 'mesas', 'productos', 'personal', 'reservas', 'espera', 'visitas', 'pedidos', 'cajas'];
+    this.faltan = new Set();
+    const tablas = TABLAS_LOCAL;
     let filas;
     try { filas = await Promise.all(tablas.map(t => this.traer(t, id))); this.desdeRespaldo = false; }
     catch (e) { const r = esErrorDeRed(e) && leerRespaldo(localStorage, this.user.id, id); if (!r) throw e; return this.restaurar(id, loc, mem, r); }
@@ -2318,6 +2322,9 @@ const Nube = {
     d.zonas = R.zonas.map(r => r.data); d.mesas = R.mesas.map(r => r.data);
     d.carta = R.productos.map(r => r.data); d.staff = R.personal.map(r => r.data);
     d.reservas = R.reservas.map(r => r.data); d.espera = R.espera.map(r => r.data); d.cajas = R.cajas.map(r => r.data);
+    d.insumos = R.insumos.map(r => r.data); d.movs = R.movimientos.map(r => r.data);
+    if (this.faltan.size) { const r = leerRespaldo(localStorage, this.user.id, id);
+      for (const t of this.faltan) if (r?.d?.[COL_DE[t]]) d[COL_DE[t]] = r.d[COL_DE[t]]; }
     const porVisita = new Map();
     for (const p of R.pedidos) { let a = porVisita.get(p.visita_id); if (!a) porVisita.set(p.visita_id, a = []); a.push(p.data); }
     d.visitas = R.visitas.map(r => ({ ...r.data, pedidos: (porVisita.get(r.id) || []).sort((a, b) => a.ts - b.ts) })).sort((a, b) => a.t.sentado - b.t.sentado);
@@ -2365,7 +2372,7 @@ const Nube = {
   // Mezcla fila por fila con remoto() (igual que el tiempo real) en vez de reemplazar el estado:
   // así no se pierde lo que se haga en este equipo mientras se descargan los datos.
   async refrescar() {
-    const id = this.local.id, tablas = ['zonas', 'mesas', 'productos', 'personal', 'reservas', 'espera', 'visitas', 'pedidos', 'cajas'];
+    const id = this.local.id, tablas = TABLAS_LOCAL.filter(t => !this.faltan.has(t));
     const [filas, loc] = await Promise.all([Promise.all(tablas.map(t => this.traer(t, id))), this.sb.from('locales').select('*').eq('id', id)]);
     if (loc.error) throw loc.error;
     if (!this.local || this.local.id !== id) return;
@@ -2373,7 +2380,7 @@ const Nube = {
     tablas.forEach((t, n) => { for (const r of filas[n]) { vistas.add(t + ':' + r.id); this.remoto(t, { eventType: 'UPDATE', new: r }); } });
     for (const k of [...this.snap.keys()]) {
       const i = k.indexOf(':'), t = k.slice(0, i);
-      if (!vistas.has(k) && !(t === 'cajas' && this.sinCajas)) this.remoto(t, { eventType: 'DELETE', old: { id: k.slice(i + 1), local_id: id } });
+      if (!vistas.has(k) && !this.faltan.has(t)) this.remoto(t, { eventType: 'DELETE', old: { id: k.slice(i + 1), local_id: id } });
     }
     if (loc.data?.[0]) this.remoto('locales', { new: loc.data[0] });
     if (this.desdeRespaldo) { this.desdeRespaldo = false; this.suscribir(id); }
@@ -2398,6 +2405,12 @@ const Nube = {
     clearTimeout(this.timer); this.timer = setTimeout(() => { this.timer = null; this.enviar(); }, 700);
     this.setEstado(navigator.onLine === false ? 'offline' : 'pend');
   },
+  // Una tabla opcional que no existe en el proyecto (migración pendiente) se deja fuera y sus datos quedan en este equipo.
+  tablaFalta(t, error) {
+    if (!OPCIONALES[t] || !/42P01|PGRST205|does not exist|schema cache/i.test(`${error.code} ${error.message}`)) return false;
+    if (!this.faltan.has(t)) console.warn(`Falta la tabla "${t}": ejecuta supabase/migraciones/${OPCIONALES[t]}`);
+    this.faltan.add(t); return true;
+  },
   diferencias(d) {
     const L = this.local.id, vistos = new Set(), up = {}, admin = esAdmin();
     const add = (t, id, data, extra) => {
@@ -2405,7 +2418,7 @@ const Nube = {
       if (this.snap.get(k) !== c) (up[t] ??= []).push({ fila: { local_id: L, id, data, ...extra }, c });
     };
     for (const [col, t] of COLECCIONES) for (const it of (d[col] || [])) {
-      if (t === 'cajas' && this.sinCajas) continue;
+      if (this.faltan.has(t)) continue;
       if (t === 'visitas') { const { pedidos, ...v } = it; add('visitas', it.id, v); for (const p of pedidos) add('pedidos', p.id, p, { visita_id: it.id }); }
       else add(t, it.id, it);
     }
@@ -2430,6 +2443,7 @@ const Nube = {
         for (let i = 0; i < lista.length; i += 500) {
           const lote = lista.slice(i, i + 500);
           const { error } = await this.sb.from(t).upsert(lote.map(x => x.fila), { onConflict: 'local_id,id' });
+          if (error && this.tablaFalta(t, error)) break;
           if (error) throw error;
           for (const x of lote) this.snap.set(t + ':' + x.fila.id, x.c);
         }
@@ -2438,6 +2452,7 @@ const Nube = {
         for (let i = 0; i < ids.length; i += 200) {
           const lote = ids.slice(i, i + 200);
           const { error } = await this.sb.from(t).delete().eq('local_id', L).in('id', lote);
+          if (error && this.tablaFalta(t, error)) break;
           if (error) throw error;
           for (const id of lote) this.snap.delete(t + ':' + id);
         }
@@ -2462,7 +2477,7 @@ const Nube = {
   suscribir(id) {
     if (this.canal) this.sb.removeChannel(this.canal);
     const ch = this.sb.channel('local-' + id);
-    for (const t of ['locales', 'zonas', 'mesas', 'productos', 'personal', 'reservas', 'espera', 'visitas', 'pedidos', ...(this.sinCajas ? [] : ['cajas'])])
+    for (const t of ['locales', ...TABLAS_LOCAL.filter(t => !this.faltan.has(t))])
       ch.on('postgres_changes', { event: '*', schema: 'public', table: t, filter: t === 'locales' ? `id=eq.${id}` : `local_id=eq.${id}` }, p => this.remoto(t, p));
     ch.subscribe(st => {
       if (st === 'SUBSCRIBED') { if (!this.pendiente() && navigator.onLine !== false) this.setEstado('ok'); }

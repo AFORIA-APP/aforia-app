@@ -34,6 +34,8 @@
     }
     run() {
       if (sinRed()) return errRed();
+      // Tablas que aún no existen (migración pendiente): sessionStorage.MOCK_SIN_TABLAS = 'insumos,movimientos'.
+      if ((sessionStorage.getItem('MOCK_SIN_TABLAS') || '').split(',').includes(this.t)) return { data: null, error: { message: `relation "public.${this.t}" does not exist`, code: '42P01' } };
       recargar(); const t = T(this.t); window.__mockCalls.push(this.op + ':' + this.t);
       if (!user) return { data: null, error: { message: 'no auth' } };
       const now = new Date().toISOString();

@@ -55,7 +55,7 @@ create index if not exists locales_negocio_idx on public.locales(negocio_id);
 do $$
 declare t text;
 begin
-  foreach t in array array['zonas','mesas','productos','personal','reservas','espera','visitas','pedidos','cajas'] loop
+  foreach t in array array['zonas','mesas','productos','personal','reservas','espera','visitas','pedidos','cajas','insumos','movimientos'] loop
     execute format($f$
       create table if not exists public.%1$I (
         local_id        uuid not null references public.locales(id) on delete cascade,
@@ -83,7 +83,7 @@ end $$;
 do $$
 declare t text;
 begin
-  foreach t in array array['zonas','mesas','productos','personal','reservas','espera','visitas','pedidos','cajas'] loop
+  foreach t in array array['zonas','mesas','productos','personal','reservas','espera','visitas','pedidos','cajas','insumos','movimientos'] loop
     execute format('drop trigger if exists marcar_actualizado on public.%I', t);
     execute format('create trigger marcar_actualizado before insert or update on public.%I
                     for each row execute function public.marcar_actualizado()', t);
@@ -197,7 +197,7 @@ end $$;
 do $$
 declare t text;
 begin
-  foreach t in array array['reservas','espera','visitas','pedidos','cajas'] loop
+  foreach t in array array['reservas','espera','visitas','pedidos','cajas','insumos','movimientos'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('drop policy if exists ver on public.%I', t);
     execute format('drop policy if exists editar on public.%I', t);
@@ -219,7 +219,7 @@ grant select, insert, update, delete on
 do $$
 declare t text;
 begin
-  foreach t in array array['locales','zonas','mesas','productos','personal','reservas','espera','visitas','pedidos','cajas'] loop
+  foreach t in array array['locales','zonas','mesas','productos','personal','reservas','espera','visitas','pedidos','cajas','insumos','movimientos'] loop
     begin
       execute format('alter publication supabase_realtime add table public.%I', t);
     exception when duplicate_object then null;

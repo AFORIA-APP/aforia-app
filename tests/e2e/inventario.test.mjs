@@ -154,3 +154,67 @@ test('una receta con un insumo eliminado muestra "insumo eliminado" y no se cae'
     assert.deepEqual(errores, []);
   } finally { await cerrar(); }
 });
+
+// Modo nube: insumo con compra y receta en el primer producto "pisco sour" de la carta del local.
+async function prepararNube(p) {
+  await p.evaluate(() => { const d = SMR.S().sedes[SMR.S().sede];
+    d.insumos.push({ id: 'pisco', nombre: 'Pisco', unidad: 'l', minimo: 0.5, costo: 12000 });
+    d.movs.push({ id: 'c1', ts: Date.now(), insumoId: 'pisco', tipo: 'compra', cant: 1 });
+    d.carta.push({ id: 'ps-nube', nom: 'Pisco sour nube', cat: 'Bebidas', est: 'barra', pre: 5900, prep: 3, receta: [{ insumoId: 'pisco', cant: 0.09 }] }); SMR.changed(); });
+  const id = await p.evaluate(() => { const d = SMR.S().sedes[SMR.S().sede]; return d.mesas.find(m => m.forma !== 'barra' && m.cap >= 2).id; });
+  await p.evaluate(id => SMR.abrirMesa(id), id); await p.waitForTimeout(300);
+  await p.fill('#dr-nombre', 'Mesa Nube'); await p.click('[data-act="sentar"]'); await p.waitForTimeout(300);
+  await p.fill('#cart-q', 'pisco sour nube'); await p.waitForTimeout(200);
+  await p.click('#cart-prods .prod >> nth=0'); await p.click('[data-act="enviarPedido"]'); await p.waitForTimeout(300);
+}
+const esperarSync = p => p.waitForFunction(() => document.querySelector('#sync-st')?.textContent === '☁️ Sincronizado', null, { timeout: 15000 });
+
+test('inventario se sincroniza en la nube', async () => {
+  const { page: p, errores, cerrar } = await abrirApp({ nube: true });
+  try {
+    await registrarYCrearLocal(p); await esperarSync(p);
+    await prepararNube(p); await p.waitForTimeout(1200); await esperarSync(p);
+    const t = await p.evaluate(() => JSON.parse(localStorage.MOCK_DB).tables);
+    assert.equal(t.insumos.length, 1);
+    const ped = await p.evaluate(() => SMR.S().sedes[SMR.S().sede].visitas.find(v => v.nombre === 'Mesa Nube').pedidos[0].id);
+    assert.ok(t.movimientos.some(r => r.id === `v_${ped}_pisco` && r.data.cant === -0.09), 'el movimiento de venta está en la nube');
+    await p.reload(); await p.waitForTimeout(800); await p.click('[data-act="sede"]'); await p.waitForTimeout(2500);
+    assert.equal(await p.evaluate(() => { let s = 0; for (const m of SMR.S().sedes[SMR.S().sede].movs) s += m.cant; return Math.round(s * 1000) / 1000; }), 0.91);
+    assert.equal(await p.evaluate(() => SMR.S().sedes[SMR.S().sede].carta.find(x => x.id === 'ps-nube').receta[0].cant), 0.09);
+    assert.deepEqual(errores, []);
+  } finally { await cerrar(); }
+});
+
+test('sin la migración 004 la app sigue funcionando', async () => {
+  const { page: p, errores, cerrar } = await abrirApp({ nube: true });
+  try {
+    await p.evaluate(() => sessionStorage.setItem('MOCK_SIN_TABLAS', 'insumos,movimientos'));
+    await registrarYCrearLocal(p); await esperarSync(p);
+    await prepararNube(p); await p.waitForTimeout(1200); await esperarSync(p);
+    const t = await p.evaluate(() => JSON.parse(localStorage.MOCK_DB).tables);
+    assert.ok(t.visitas.some(r => r.data.nombre === 'Mesa Nube'), 'la visita se sincroniza igual');
+    await p.click('[data-v="inventario"]'); await p.waitForTimeout(200);
+    assert.match(await p.locator('#v-inventario').innerText(), /se guarda solo en este equipo hasta ejecutar supabase\/migraciones\/004_inventario\.sql/);
+    await p.waitForTimeout(2500);                                   // deja guardar la copia local
+    await p.reload(); await p.waitForTimeout(800); await p.click('[data-act="sede"]'); await p.waitForTimeout(2500);
+    assert.deepEqual(await p.evaluate(() => { const d = SMR.S().sedes[SMR.S().sede]; return [d.insumos.length, d.movs.length]; }), [1, 2], 'tras recargar, el inventario sigue en este equipo');
+    assert.deepEqual(errores, []);
+  } finally { await cerrar(); }
+});
+
+test('sin la migración 004, abrir sin internet y reconectar no deja la sincronización en error', async () => {
+  const { page: p, ctx, errores, cerrar } = await abrirApp({ nube: true });
+  try {
+    await p.evaluate(() => sessionStorage.setItem('MOCK_SIN_TABLAS', 'insumos,movimientos'));
+    await registrarYCrearLocal(p); await esperarSync(p);
+    await prepararNube(p); await p.waitForTimeout(2500); await esperarSync(p);
+    await p.evaluate(() => sessionStorage.setItem('MOCK_OFFLINE', '1')); await ctx.setOffline(true);
+    await p.reload(); await p.waitForTimeout(1200); await p.click('[data-act="sede"]'); await p.waitForTimeout(2500);
+    await p.evaluate(() => { const d = SMR.S().sedes[SMR.S().sede]; d.movs.push({ id: 'm-off', ts: Date.now(), insumoId: 'pisco', tipo: 'merma', cant: -0.1 }); SMR.changed(); });
+    await p.waitForTimeout(800);
+    await p.evaluate(() => sessionStorage.removeItem('MOCK_OFFLINE')); await ctx.setOffline(false);
+    await esperarSync(p);
+    assert.equal(await p.evaluate(() => SMR.S().sedes[SMR.S().sede].movs.length), 3, 'el inventario local se conserva');
+    assert.deepEqual(errores, []);
+  } finally { await cerrar(); }
+});
