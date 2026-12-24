@@ -231,7 +231,7 @@ end $$;
 
 create table if not exists public.integraciones (
   local_id    uuid not null references public.locales(id) on delete cascade,
-  proveedor   text not null check (proveedor in ('mercadopago')),
+  proveedor   text not null check (proveedor in ('mercadopago', 'openfactura')),
   secreto     text not null,
   actualizado timestamptz not null default now(),
   primary key (local_id, proveedor)

@@ -2,8 +2,12 @@
   "name": "aforia",
   "private": true,
   "type": "module",
-  "scripts": { "test": "bash tests/run.sh" },
+  "scripts": {
+    "test": "bash tests/run.sh",
+    "test:openfactura": "deno test --allow-net --allow-env supabase/functions/aforia-boletas/vivo.test.ts"
+  },
   "devDependencies": {
+    "deno": "^2.9.10",
     "socket.io": "4.8.4",
     "three": "0.170.0"
   }
