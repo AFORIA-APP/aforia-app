@@ -18,6 +18,7 @@ export async function abrirApp({ nube = false, offline = false, ruta = 'SMR.html
   const ctx = await browser.newContext({ viewport: { width: 1300, height: 800 } });
   if (nube) {
     await ctx.addInitScript({ path: join(MOCKS, 'boletas-mock.js') });
+    await ctx.addInitScript({ path: join(MOCKS, 'mesa-mock.js') });
     await ctx.addInitScript({ path: join(MOCKS, 'mercadopago-mock.js') });
     await ctx.addInitScript({ path: join(MOCKS, 'supabase-mock.js') });
   }
@@ -54,3 +55,31 @@ export async function sentarYPedir(page, nombre, { cuenta = true } = {}) {
   return id;
 }
 export const visita = (page, nombre) => page.evaluate(n => SMR.S().sedes[SMR.S().sede].visitas.find(x => x.nombre === n), nombre);
+
+// Una pestaña "celular" en el mismo contexto (comparte la base simulada). Llama a la función del QR como el cliente.
+export async function celular(ctx, url, ruta = 'tests/vacia.html') {
+  const page = await ctx.newPage(); await page.setViewportSize({ width: 390, height: 800 });
+  page.on('dialog', d => d.accept());
+  await page.goto(`${url}/${ruta}`); return page;
+}
+export const mesaFn = (page, body) => page.evaluate(async b => { const r = await window.__mesaFn(b); return r.error ? { status: r.error.context.status, ...(await r.error.context.json()) } : { status: 200, ...r.data }; }, body);
+
+// Sienta una mesa (sin pedir) y devuelve lo que necesita el celular para pedir.
+export async function sentarMesa(p, nombre = 'Mesa QR', pax = 2) {
+  const id = await p.evaluate(() => { const d = SMR.S().sedes[SMR.S().sede]; const ocup = new Set(d.visitas.filter(v => !v.t.limpia).map(v => v.mesaId));
+    return d.mesas.find(m => m.forma !== 'barra' && m.cap >= 2 && !ocup.has(m.id)).id; });
+  await p.evaluate(id => SMR.abrirMesa(id), id); await p.waitForTimeout(300);
+  await p.fill('#dr-pax', String(pax)); await p.fill('#dr-nombre', nombre); await p.click('[data-act="sentar"]'); await p.waitForTimeout(400);
+  await sincronizado(p);
+  return p.evaluate(({ id, nombre }) => { const d = SMR.S().sedes[SMR.S().sede], v = d.visitas.find(x => x.nombre === nombre);
+    return { l: SMR.Nube.local.id, m: id, codigo: v.codigo, visitaId: v.id, prod: d.carta.filter(x => x.activo !== false).map(x => x.id) }; }, { id, nombre });
+}
+// Espera a que la app suba sus cambios a la base (simulada), para que el celular vea la mesa abierta.
+export const sincronizado = p => p.waitForFunction(() => !SMR.Nube.pendiente() && !/Guardando/.test(document.querySelector('#sync-st')?.textContent || ''), null, { timeout: 5000 });
+export async function prepararQR() {
+  const app = await abrirApp({ nube: true });
+  await registrarYCrearLocal(app.page);
+  app.cel = await celular(app.ctx, app.url);
+  return app;
+}
+export const pedirDesdeCelular = (cel, info, items, extra = {}) => mesaFn(cel, { accion: 'enviar', l: info.l, m: info.m, codigo: info.codigo, disp: 'cel-A', items, ...extra });

@@ -103,3 +103,10 @@ test('resumenMermas agrupa el costo por motivo, incluidas las mermas a mano', ()
   assert.deepEqual(r.porMotivo.map(x => [x.motivo, x.costo]), [['Plato devuelto: Mal preparado', 2280], ['Vencido', 1000]]);
   assert.equal(resumenMermas(d, 4000, 6000).porMotivo[0].motivo, 'Sin motivo');
 });
+
+test('la copia de inventario.js en la función aforia-mesa es idéntica', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const a = await readFile(new URL('../../js/inventario.js', import.meta.url), 'utf8');
+  const b = await readFile(new URL('../../supabase/functions/aforia-mesa/inventario.js', import.meta.url), 'utf8');
+  assert.equal(b, a, 'Copia js/inventario.js a supabase/functions/aforia-mesa/inventario.js');
+});

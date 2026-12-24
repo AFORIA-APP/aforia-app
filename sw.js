@@ -1,6 +1,6 @@
 // Aforia · Service worker: guarda la app en el equipo para abrirla sin internet.
 // Al publicar cambios en archivos de NUCLEO, sube VERSION para que los equipos los descarguen.
-const VERSION = 'aforia-v1';
+const VERSION = 'aforia-v2';
 const NUCLEO = [
   './SMR.html', './index.html', './config.js',
   './vendor/three-0.170.0/three.module.js',
@@ -9,7 +9,7 @@ const NUCLEO = [
   './vendor/supabase-js-2.121.0.js',
   './vendor/transbank-pos-sdk-web-5.1.0.js',
   './js/respaldo.js',
-  './js/inventario.js', './js/dte.js',
+  './js/inventario.js', './js/dte.js', './js/solicitudes.js',
 ];
 const RUTAS = new Set(NUCLEO.map(r => new URL(r, self.location).pathname));
 

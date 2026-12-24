@@ -155,8 +155,8 @@ table.t tr:hover td{background:#f8fafc}
 .maq{background:#fff;border-radius:18px;padding:28px 26px;max-width:360px;width:100%;text-align:center;display:flex;flex-direction:column;gap:14px;align-items:center}
 .maq p{margin:0;font-size:16px;font-weight:600;color:#0f172a}.maq-ic{font-size:44px}.spin{width:34px;height:34px;border:4px solid #e2e8f0;border-top-color:#0f172a;border-radius:50%;animation:gira 0.9s linear infinite}
 @keyframes gira{to{transform:rotate(360deg)}}
-#boleta-ov,#receta-ov,#dev-ov{position:fixed;inset:0;z-index:250;background:#0f172acc;display:flex;align-items:center;justify-content:center;padding:20px}
-#boleta-ov[hidden],#receta-ov[hidden],#dev-ov[hidden]{display:none}
+#boleta-ov,#receta-ov,#dev-ov,#solrech-ov{position:fixed;inset:0;z-index:250;background:#0f172acc;display:flex;align-items:center;justify-content:center;padding:20px}
+#boleta-ov[hidden],#receta-ov[hidden],#dev-ov[hidden],#solrech-ov[hidden]{display:none}
 .dev-mot{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 10px}.dev-mot label{border:1px solid var(--line);border-radius:999px;padding:5px 10px;font-size:12px;cursor:pointer}.dev-mot label:has(input:checked){border-color:var(--brand);background:var(--brand);color:#fff}.dev-mot input{position:absolute;opacity:0;width:1px;height:1px}.dev-mot label:has(input:focus-visible){outline:2px solid var(--brand);outline-offset:2px}
 .dev-dest label{display:block;border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin-bottom:6px;font-size:13px;cursor:pointer;text-align:left}.dev-dest label:has(input:checked){border-color:var(--brand)}.dev-dest span{display:block;font-size:11px;color:#64748b}
 .bol-pend{background:#fff7ed;color:#9a3412;border-radius:10px;padding:8px 10px;margin-top:10px;font-size:12px;text-align:left}
@@ -227,6 +227,15 @@ table.t tr:hover td{background:#f8fafc}
 .tl time{font-weight:800;font-variant-numeric:tabular-nums;width:42px}
 .tl em{margin-left:auto;font-style:normal;color:var(--ink-3);font-variant-numeric:tabular-nums}
 .ped{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:8px;background:#fff}
+#qr-aviso{background:#f59e0b;border-color:#f59e0b;color:#fff;font-weight:700;animation:qrlat 1.6s ease-in-out infinite}
+@keyframes qrlat{50%{box-shadow:0 0 0 6px rgba(245,158,11,.25)}}
+#dr-sol{border-color:#f59e0b;background:#fffbeb}
+.sol{border:1px solid #fcd34d;border-radius:12px;padding:10px 12px;margin-bottom:8px;background:#fff}
+.sol header{display:flex;align-items:center;gap:8px;margin-bottom:6px;font-size:12px;font-weight:700;flex-wrap:wrap}
+.sol ul{margin:0;padding-left:18px;font-size:13px}.sol-nota{margin-top:6px;font-size:12px;font-weight:700;color:#b45309}
+.sol-alertas{margin:6px 0 0;padding-left:18px;color:#dc2626;font-size:12px;font-weight:700}
+.sol .acc{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}.sol .acc .btn{flex:1}
+.cod-qr{font-size:12px;margin-top:6px}.cod-qr b{font-size:16px;letter-spacing:2px}
 .ped header{display:flex;align-items:center;gap:8px;margin-bottom:6px;font-size:12px;font-weight:700}
 .ped header .btn{margin-left:auto}
 .ped ul{margin:0;padding:0 0 0 16px;font-size:13px}
@@ -337,6 +346,7 @@ svg.chart .hit:hover{fill:#0f172a08}
     <header id="top">
       <h1 id="view-title">Sala 3D</h1>
       <span id="sync-st" class="pill" hidden></span>
+      <button class="btn" id="qr-aviso" data-act="qrAviso" hidden></button>
       <div class="clock"><span id="reloj">--:--</span><small id="fecha-hoy"></small><span id="sim-badge" class="pill" hidden></span></div>
       <button class="btn" id="sim-btn" data-act="simToggle" title="Genera clientes, pedidos y pagos automáticamente">▶ Simular servicio</button>
       <select class="in" id="sim-speed" data-chg="simSpeed" title="Velocidad del reloj">
@@ -380,6 +390,7 @@ svg.chart .hit:hover{fill:#0f172a08}
 <div id="tip"></div>
 <div id="toast"></div>
 <div id="dev-ov" hidden></div>
+<div id="solrech-ov" hidden></div>
 <div id="boleta-ov" hidden></div>
 <div id="receta-ov" hidden></div>
 <div id="maq-ov" hidden></div>
@@ -392,6 +403,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { movsVenta, movsDevolucion, movsDevolucionItem, resumenMermas, stockMap, faltantes, bajoMinimo, costoProducto, consumoPeriodo, normalizarCantidad } from './js/inventario.js';
 import { armarDocumento, normalizarRut } from './js/dte.js';
+import { codigoMesa, alertasSolicitud, pendientesDe, resumenQR } from './js/solicitudes.js';
 import { guardarRespaldo, leerRespaldo, guardarCuenta, leerCuenta, borrarDeOtros, esErrorDeRed } from './js/respaldo.js';
 
 /* =====================================================================
@@ -468,7 +480,7 @@ const nomMesa = m => (esBarra(m) ? 'Barra ' : 'Mesa ') + m.nro;
 const mesaN = (zonaId, nro, forma, cap, x, z, rot = 0) => ({ id: uid(), zonaId, nro, forma, cap, x, z, rot });
 
 function sedeBase() {
-  return { zonas: [], mesas: [], carta: [], staff: [], reservas: [], espera: [], visitas: [], cajas: [], insumos: [], movs: [], zonaActual: null, simDia: null,
+  return { zonas: [], mesas: [], carta: [], staff: [], reservas: [], espera: [], visitas: [], cajas: [], insumos: [], movs: [], solicitudes: [], zonaActual: null, simDia: null,
     config: { servicios: [{ ini: '12:30', fin: '16:30' }, { ini: '19:30', fin: '23:45' }],
       umbrales: { sinPedido: 10, cocinaExtra: 5, servir: 3, cuenta: 8, limpieza: 8 } } };
 }
@@ -816,7 +828,7 @@ const A = {
   sentar(d, act, o, now) {
     const v = { id: uid(), mesaId: o.mesa.id, zonaId: o.mesa.zonaId, pax: +o.pax || 1, nombre: o.nombre || '', origen: o.origen || 'directo',
       reservaId: o.reserva?.id || null, esperaId: o.espera?.id || null, meseroId: o.meseroId || meseroAuto(d, act),
-      t: { llegada: o.llegada ?? now, sentado: now }, pedidos: [], estado: 'activa' };
+      t: { llegada: o.llegada ?? now, sentado: now }, pedidos: [], estado: 'activa', codigo: codigoMesa() };
     if (o.reserva) { const r = o.reserva; r.estado = 'sentada'; r.llegada = r.llegada || o.llegada || now; r.visitaId = v.id; r.mesaReal = o.mesa.id; v.t.llegada = r.llegada; delete r._off; }
     if (o.espera) { const e = o.espera; e.estado = 'sentado'; e.sentado = now; e.visitaId = v.id; v.t.llegada = e.llegada; delete e._s; delete e._pac; }
     if (o.sim) { v.demo = true; v._s = { paso: 'pedir', at: now + rint(2, 9) * MIN }; }
@@ -1176,10 +1188,10 @@ function actualizar3D() {
   for (const o of G.mesas.values()) {
     const m = o.m, e = estadoMesa(d, ACT, m, now), es = ESTADOS[e.k];
     const sel = SEL === m.id || (G.modo === 'edit' && EDIT_SEL === m.id), hov = G.hover === m.id;
-    const key = [e.k, e.v?.pax, e.since, e.r?.id, sel, hov, G.modo, m.nro, m.cap].join('|');
+    const nq = G.modo === 'edit' ? 0 : solPendMesa(m.id), key = [e.k, e.v?.pax, e.since, e.r?.id, sel, hov, G.modo, m.nro, m.cap, nq].join('|');
     if (key === o.key) continue; o.key = key;
     o.top.material.color.set(es.c); o.foot.material.color.set(es.c);
-    o.top.material.emissive.set(sel ? '#ffffff' : hov ? '#ffffff' : '#000000'); o.top.material.emissiveIntensity = sel ? .35 : hov ? .15 : 0;
+    o.top.material.emissive.set(sel || hov ? '#ffffff' : nq ? '#f59e0b' : '#000000'); o.top.material.emissiveIntensity = sel ? .35 : hov ? .15 : nq ? .45 : 0;
     o.foot.material.opacity = sel ? .5 : hov ? .3 : .18;
     const pax = e.v && e.k !== 'sucia' ? e.v.pax : 0;
     o.personas.forEach((p, i) => p.visible = i < pax);
@@ -1187,7 +1199,7 @@ function actualizar3D() {
     o.platos.forEach((p, i) => p.visible = i < platos);
     const el = o.label.element; el.style.setProperty('--c', es.c); el.classList.toggle('sel', sel);
     if (G.modo === 'edit') el.innerHTML = `<b>${cod(m)}</b><i>${m.cap}p · ${m.forma}</i>`;
-    else if (e.v) { const u = umbral(d, e); el.innerHTML = `<b>${cod(m)}</b><i>${es.l}</i><span data-since="${e.since}" ${u ? `data-warn="${u}" data-late="${u * 1.5}"` : ''}></span>`; }
+    else if (e.v) { const u = umbral(d, e); el.innerHTML = `<b>${nq ? '🔔 ' : ''}${cod(m)}</b><i>${es.l}</i><span data-since="${e.since}" ${u ? `data-warn="${u}" data-late="${u * 1.5}"` : ''}></span>`; }
     else if (e.r) el.innerHTML = `<b>${cod(m)}</b><i>Reserva ${e.r.hora} · ${esc(e.r.nombre.split(' ')[0])} (${e.r.pax}p)</i>`;
     else el.innerHTML = `<b>${cod(m)}</b><i>${m.cap}p</i>`;
   }
@@ -1403,7 +1415,7 @@ function irVista(v) {
 }
 function refrescarUI() {
   if (!S.sede) return;
-  refrescarSidebar();
+  refrescarSidebar(); renderQRAviso();
   const r = RENDER[VISTA]; if (r) r(false);
   renderDrawer(false);
   tickTimers();
@@ -1475,13 +1487,73 @@ function abrirMesa(id) {
   $('#drawer').classList.add('open'); DR_SIG = ''; renderDrawer(true); G.lastVer = -1;
 }
 function cerrarDrawer() { if (!SEL) return; SEL = null; $('#drawer').classList.remove('open'); G.lastVer = -1; }
+/* ---- solicitudes del QR ---- */
+// Pendientes (pedidos y llamados) de las mesas ocupadas ahora.
+function solPend(d) { const act = new Set([...ACT.values()].map(v => v.id)); return (d.solicitudes || []).filter(s => s.estado === 'pendiente' && act.has(s.visitaId)).sort((a, b) => a.ts - b.ts); }
+function solPendMesa(mesaId) { const v = ACT.get(mesaId); return v && S.sede ? pendientesDe(D(), v.id).length : 0; }
+const TXT_LLAMADO = { mozo: '🙋 Llamar al garzón', cuenta: '🧾 Pedir la cuenta' };
+function renderQRAviso() {
+  const el = $('#qr-aviso'); if (!el) return;
+  const ps = S.sede ? solPend(D()) : [], n = ps.filter(s => s.tipo === 'pedido').length, m = ps.length - n;
+  el.hidden = !ps.length; if (!ps.length) return;
+  el.textContent = '🔔 ' + [n && `${n} solicitud${n > 1 ? 'es' : ''}`, m && `${m} llamado${m > 1 ? 's' : ''}`].filter(Boolean).join(' · ');
+}
+function avisoSolicitud(d, s) {
+  const m = mesaById(d, s.mesaId); if (!m || ACT.get(m.id)?.id !== s.visitaId) return;
+  toast(`🔔 ${nomMesa(m)}: ${s.tipo === 'pedido' ? 'nuevo pedido por QR' : s.tipo === 'mozo' ? 'llaman al garzón' : 'piden la cuenta'}`);
+}
+// Llama a la función segura aforia-mesa como equipo del local (confirmar, rechazar, atender).
+// Librería de QR (MIT), solo cuando se imprimen.
+let QRLIB = null;
+const cargarQR = () => QRLIB ||= new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'js/vendor/qrcode.js'; s.onload = ok; s.onerror = () => { QRLIB = null; no(new Error('qr')); }; document.head.append(s); });
+const Mesa = {
+  async fn(accion, extra = {}) {
+    const falla = (m, x = {}) => Object.assign(new Error(m), x);
+    if (!NUBE || !Nube.sb || !Nube.local) throw falla('Los pedidos por QR necesitan iniciar sesión.');
+    if (navigator.onLine === false) throw falla('Sin conexión: confirma cuando vuelva la red', { red: true });
+    const { data, error } = await Nube.sb.functions.invoke('aforia-mesa', { body: { accion, local_id: Nube.local.id, ...extra } });
+    if (error) {
+      let b = {}; try { b = await error.context.json(); } catch {}
+      if (!b.error && error.context?.status === 404) throw falla('Falta instalar la función "aforia-mesa" en Supabase');
+      if (!b.error) throw falla('Sin conexión: confirma cuando vuelva la red', { red: true });
+      throw falla(b.error, { solicitud: b.solicitud, status: error.context?.status });
+    }
+    return data;
+  },
+};
+// Ajustes del garzón antes de confirmar (por solicitud y versión): no tocan la solicitud hasta confirmar.
+const SOLAJ = new Map(), SOL_OCUP = new Set();
+let SOLRECH = null;
+const MOTIVOS_RECH = ['Producto no disponible', 'Pedido duplicado', 'Mesa equivocada', 'Lo pidió al garzón', 'Otro'];
+function ajusteDe(s) { const a = SOLAJ.get(s.id); return a && a.version === s.version ? a : null; }
+function ponerSolicitud(d, sol) {
+  const a = (d.solicitudes ||= []), i = a.findIndex(x => x.id === sol.id);
+  if (i >= 0) a[i] = sol; else a.push(sol);
+  if (NUBE && Nube.snap) Nube.snap.set('solicitudes:' + sol.id, canon(sol));
+}
+function agotadosCarta(d) { const inv = invD(d), st = stockMap(inv); return new Set(d.carta.filter(p => faltantes(inv, p, 1, st).length).map(p => p.id)); }
+function seccionSolicitudes(d, v, now) {
+  const ps = pendientesDe(d, v.id); if (!ps.length) return '';
+  const ag = agotadosCarta(d), otras = (d.solicitudes || []).filter(s => s.visitaId === v.id);
+  return `<div class="box" id="dr-sol"><h4>Solicitudes del QR</h4>${ps.map(s => {
+    if (s.tipo !== 'pedido') return `<div class="sol" data-s="${s.id}"><header>${TXT_LLAMADO[s.tipo] || s.tipo} · ${hhmm(s.ts)} · hace <span data-since="${s.ts}"></span><button class="btn sm ok" style="margin-left:auto" data-act="solAtender" data-s="${s.id}" ${SOL_OCUP.has(s.id) ? 'disabled' : ''}>Atendido</button></header></div>`;
+    const aj = ajusteDe(s), items = aj ? aj.items : s.items, ocup = SOL_OCUP.has(s.id);
+    const al = alertasSolicitud({ ...s, items }, { pax: v.pax, otras, agotados: ag, ahora: now });
+    const b = (act, i, txt, t) => `<button class="btn sm" style="padding:0 7px;line-height:18px" data-act="${act}" data-s="${s.id}" data-i="${i}" title="${t}" aria-label="${t}">${txt}</button>`;
+    return `<div class="sol" data-s="${s.id}"><header>📱 Pedido por QR · ${hhmm(s.ts)} · hace <span data-since="${s.ts}"></span>${s.editada ? ' · editado por el cliente' : ''}${aj ? ' · ajustado por ti' : ''}</header>
+      <ul>${items.map((it, i) => `<li>${it.q}× ${esc(it.nom)} <span class="muted">${money(it.pre * it.q)}</span> ${b('solMenos', i, '−', 'Uno menos')} ${b('solMas', i, '+', 'Uno más')} ${b('solQuitar', i, '✕', 'Quitar')}${it.nota ? `<div class="nota">↳ ${esc(it.nota)}</div>` : ''}</li>`).join('') || '<li class="muted">Sin platos: recházala</li>'}</ul>
+      ${s.nota ? `<div class="sol-nota">⚠️ ${esc(s.nota)}</div>` : ''}
+      ${al.length ? `<ul class="sol-alertas">${al.map(a => `<li>${esc(a)}</li>`).join('')}</ul>` : ''}
+      <div class="acc"><button class="btn ok" data-act="solConfirmar" data-s="${s.id}" ${ocup || !items.length ? 'disabled' : ''}>✅ Confirmar ${money(items.reduce((a, i) => a + i.pre * i.q, 0))}</button><button class="btn dng" data-act="solRechazar" data-s="${s.id}" ${ocup ? 'disabled' : ''}>Rechazar</button></div></div>`;
+  }).join('')}</div>`;
+}
 function renderDrawer(force) {
   if (!SEL || !S.sede) return;
   const d = D(), m = mesaById(d, SEL); if (!m) { cerrarDrawer(); return; }
   const now = Clock.now(), e = estadoMesa(d, ACT, m, now), v = e.v, es = ESTADOS[e.k];
   const esperando = d.espera.filter(x => x.estado === 'esperando');
   const resHoy = resPorFecha(d, dkey(now)).filter(r => r.mesaId === m.id && pendRes(r)).sort((a, b) => resTs(a) - resTs(b));
-  const sig = [m.id, e.k, e.r?.id, v ? JSON.stringify([v.pedidos.map(p => [p.id, !!p.listo, !!p.entregado, p.items.length, (p.devs || []).length]), v.meseroId, v.t, v.pax]) : '', esperando.length, resHoy.length, d.staff.length].join('|');
+  const sig = [m.id, e.k, e.r?.id, v ? JSON.stringify([v.pedidos.map(p => [p.id, !!p.listo, !!p.entregado, p.items.length, (p.devs || []).length]), v.meseroId, v.t, v.pax, pendientesDe(d, v.id).map(s => [s.id, s.version]), agotadosCarta(d).size]) : '', esperando.length, resHoy.length, d.staff.length].join('|');
   if (!force && sig === DR_SIG) return; DR_SIG = sig;
   $('#dr-head').innerHTML = `<h2>${nomMesa(m)}</h2><div><span class="st" style="--c:${es.c}">${es.l}</span><div class="muted" style="font-size:12px;margin-top:4px">${esc(zonaById(d, m.zonaId)?.nombre)} · ${m.cap} personas · ${m.forma}</div></div><button class="x" data-act="cerrarDrawer">✕</button>`;
   const staffOpts = sel => d.staff.map(s => `<option value="${s.id}" ${s.id === sel ? 'selected' : ''}>${esc(s.nombre)}</option>`).join('');
@@ -1503,7 +1575,9 @@ function renderDrawer(force) {
       <label class="f">Nombre<input value="${esc(v.nombre)}" data-chg="visitaProp" data-k="nombre"></label>
       <label class="f">Personas<input type="number" min="1" value="${v.pax}" data-chg="visitaProp" data-k="pax"></label>
       <label class="f full">Mesero<select data-chg="visitaProp" data-k="meseroId">${staffOpts(v.meseroId)}</select></label></div>
-      <div class="muted" style="font-size:12px;margin-top:8px">Origen: ${ORIGEN[v.origen] || v.origen}${v.t.llegada < v.t.sentado - MIN ? ` · esperó ${dur(v.t.sentado - v.t.llegada)}` : ''}</div></div>`;
+      <div class="muted" style="font-size:12px;margin-top:8px">Origen: ${ORIGEN[v.origen] || v.origen}${v.t.llegada < v.t.sentado - MIN ? ` · esperó ${dur(v.t.sentado - v.t.llegada)}` : ''}</div>
+      ${NUBE && d.config.qrCodigo !== false && v.codigo && !v.t.pago ? `<div class="cod-qr">Código para pedir: <b class="mono">${v.codigo}</b> <span class="muted">(díselo a la mesa para pedir con el QR)</span></div>` : ''}</div>`;
+    body += seccionSolicitudes(d, v, now);
     if (v.pedidos.length) body += `<div class="box"><h4>Comanda</h4>${v.pedidos.map((p, i) => `<div class="ped"><header>Pedido ${i + 1} · ${hhmm(p.ts)}
       ${!p.listo ? `<span class="pill">En ${ESTACIONES[estPed(p)].toLowerCase()} <span data-since="${p.ts}"></span></span><button class="btn sm" data-act="pedListo" data-v="${v.id}" data-p="${p.id}">Listo</button>`
         : !p.entregado ? `<span class="pill late">Listo hace <span data-since="${p.listo}"></span></span><button class="btn sm ok" data-act="pedEntregar" data-v="${v.id}" data-p="${p.id}">Entregado</button>`
@@ -1902,6 +1976,13 @@ function verReceta() {
 function textoCostoReceta(d, p) { const costo = costoProducto(d, p), mg = (p.pre || 0) - costo;
   return `Costo ${money(costo)} · Precio ${money(p.pre)} · Margen ${money(mg)} (${p.pre ? Math.round(mg / p.pre * 100) : 0}%)`; }
 const nLineas = p => (p.receta || []).filter(l => l.insumoId && l.cant).length;
+function tarjetaQR(d, t0, t1, tile) {
+  if (!NUBE) return '';
+  const r = resumenQR(d.solicitudes, d.visitas.flatMap(v => v.pedidos), t0, t1);
+  return `<div class="card span2" id="an-qr"><h3>Pedidos por QR</h3><p class="sub">Lo que los clientes pidieron desde su celular y cómo respondió el equipo. Muchos rechazos por un mismo motivo indican algo que corregir en la carta o en el QR de una mesa.</p>
+    <div class="kpis" style="margin-bottom:8px">${tile('Solicitudes', r.solicitudes)}${tile('Confirmadas', r.confirmadas, `${r.rechazadas} rechazadas · ${r.canceladas} canceladas por el cliente`)}${tile('Pedidos que vinieron del QR', r.pctQR + ' %', 'del total de pedidos del período')}${tile('Tiempo hasta confirmar', dur(r.confirmacionMs), 'promedio')}${tile('Llamados al garzón', r.llamados, r.atencionMs != null ? 'atendidos en ' + dur(r.atencionMs) : '')}</div>
+    ${r.porMotivo.length ? `<table class="t"><thead><tr><th>Rechazos por motivo</th><th class="n">Veces</th></tr></thead><tbody>${r.porMotivo.map(x => `<tr><td>${esc(x.motivo)}</td><td class="n">${x.n}</td></tr>`).join('')}</tbody></table>` : `<p class="muted">${r.solicitudes ? 'Sin rechazos en este período.' : 'Aún no hay pedidos por QR en este período. Imprime los QR en Configuración.'}</p>`}</div>`;
+}
 function tarjetaDevoluciones(d, t0, t1, tile) {
   const devs = d.visitas.flatMap(v => v.pedidos.flatMap(p => (p.devs || []).map(x => ({ ...x, mesero: v.meseroId })))).filter(x => x.ts >= t0 && x.ts < t1);
   const mer = resumenMermas(invD(d), t0, t1);
@@ -2002,6 +2083,7 @@ function renderAnalitica() {
               ${P.map(x => `<tr><td>${esc(x.p.nom)}</td><td class="n mono">${money(x.p.pre)}</td><td class="n mono">${money(x.c)}</td><td class="n mono">${money(x.m)}</td><td class="n mono ${x.mp < 0.6 ? 'inv-bajo' : ''}">${Math.round(x.mp * 100)}%</td></tr>`).join('')}</tbody></table>`
               : '<p class="muted">Agrega recetas en Configuración → Carta para ver el costo y margen de cada producto.</p>'); })()}</div>
       ${tarjetaDevoluciones(d, tsDe(desde, '00:00'), tsDe(hasta, '00:00') + 86400000, tile)}
+      ${tarjetaQR(d, tsDe(desde, '00:00'), tsDe(hasta, '00:00') + 86400000, tile)}
     </div>`;
 }
 
@@ -2085,6 +2167,9 @@ function renderConfig() {
       <button class="btn pri" style="margin-top:10px" data-act="marcaGuardar">Guardar marca</button></div>
     <div class="card"><h3>Equipo y accesos</h3><p class="sub">Invita por correo y asigna un rol: cada rol ve solo lo que necesita.</p><div id="cfg-equipo" class="muted">Cargando…</div></div>` : ''}
     ${tarjetaBoleta(d)}
+    <div class="card" id="cfg-qr"><h3>Pedidos por QR</h3><p class="sub">Cada mesa tiene su QR: el cliente ve la carta y pide desde su celular. Nada llega a cocina hasta que el garzón lo confirma.</p>
+      ${NUBE ? `<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;cursor:pointer"><input type="checkbox" id="qr-codigo" data-chg="qrCodigo" ${d.config.qrCodigo !== false ? 'checked' : ''}> <span><b>Pedir código a la mesa</b><br><span class="muted">Al sentar a los clientes, el garzón les dice un código de 4 números. Así nadie puede pedir desde fuera del local o con una foto del QR.</span></span></label>
+      <button class="btn pri" style="margin-top:10px" data-act="qrImprimir">🖨 Imprimir QR de las mesas</button>` : '<p class="muted">Necesita iniciar sesión: los pedidos por QR funcionan con el modo nube.</p>'}</div>
     <div class="card span2"><h3>Máquina de tarjetas</h3><p class="sub">Conecta la máquina del local para que el monto aparezca solo en ella. El garzón no digita nada y el pago queda registrado con su N° de operación.</p>
       <div class="form"><label class="f">Proveedor<select class="in" data-chg="posProv">${Object.entries(PROV_POS).map(([k, l]) => `<option value="${k}" ${k === cfgPOS(d).proveedor ? 'selected' : ''}>${l}</option>`).join('')}</select></label></div>
       ${cfgPOS(d).proveedor === 'transbank' ? `<p class="muted" style="font-size:12px;margin-top:8px">Requiere una máquina <b>POS Integrado</b> de Transbank conectada por USB al computador de la caja, con el programa gratuito <b>“Agente POS”</b> de Transbank instalado. Cada computador se configura en <b>Caja → Máquina de tarjetas</b>.</p>` : ''}
@@ -2280,6 +2365,7 @@ const UI = {
     finally { Maquina.ocupada = false; } },
   maqCancelar() { verMaquina('Cancelando…'); Maquina.cancelar(); },
   maqCerrar() { $('#maq-ov').hidden = true; },
+  qrCodigo(el) { D().config.qrCodigo = el.checked; changed(); toast(el.checked ? 'Se pedirá el código de la mesa' : 'El QR ya no pedirá código'); },
   posProv(el) { cfgPOS(D()).proveedor = el.value; Maquina.posMsg = ''; Maquina.terms = null; changed(); renderConfig(); },
   posEquipo(el) { EquipoPOS.set({ [el.dataset.k]: el.value.trim() }); Maquina.tbkPuerto = null; Maquina.posMsg = ''; toast('Guardado en este equipo'); },
   async posProbar() { Maquina.posMsg = 'Probando…'; Maquina.terms = null; renderCaja();
@@ -2336,6 +2422,77 @@ const UI = {
     if (rehacer) { const { nota, ...resto } = it, ped = A.pedido(v, [{ ...resto, q, nota: 'Reposición: ' + motivo }], ts); ped.est = p.est || it.est; d.movs.push(...movsVenta(d, ped, usuario, ts)); dev.reposicion = ped.id; }
     UI.devolverCerrar(); changed(); renderDrawer(true);
     toast(`↩ ${q}× ${it.nom} devuelto${destino === 'merma' ? ' · registrado como merma' : ' · los insumos volvieron al inventario'}${rehacer ? ' · se envió uno nuevo' : ''}`); },
+  async qrImprimir() {
+    const d = D(), w = window.open('', '_blank'); if (!w) { toast('Permite las ventanas emergentes para imprimir'); return; }
+    const local = SEDES[S.sede]?.nombre || 'Local';
+    try { await cargarQR(); } catch { w.close(); toast('No se pudo preparar los QR; revisa la conexión'); return; }
+    const svg = t => { const q = qrcode(0, 'M'); q.addData(t); q.make(); return q.createSvgTag({ cellSize: 4, margin: 2, scalable: true }); };
+    const url = m => { const u = new URL('mesa.html', location.href); u.search = new URLSearchParams({ l: Nube.local.id, m: m.id }); return u.href; };
+    w.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"><title>QR de las mesas · ${esc(local)}</title><style>
+      body{font-family:system-ui,sans-serif;margin:20px;color:#0f172a}.top{display:flex;gap:12px;align-items:center;margin-bottom:16px}
+      .hoja{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}.qr{border:1.5px dashed #94a3b8;border-radius:14px;padding:14px;text-align:center;break-inside:avoid}
+      .qr .cod svg{width:100%;max-width:200px;height:auto}.qr b{display:block;font-size:20px;margin-top:4px}.qr .l{font-size:12px;color:#475569}.qr .e{font-size:14px;font-weight:600;margin-top:4px}
+      button{font:inherit;font-weight:600;white-space:nowrap;padding:8px 14px;border-radius:10px;border:1px solid #1d4ed8;background:#1d4ed8;color:#fff;cursor:pointer}
+      @media print{.top{display:none}body{margin:0}}</style></head><body>
+      <div class="top"><button onclick="print()">🖨 Imprimir</button><span>Recorta cada QR y ponlo en su mesa. Si mueves o creas mesas, vuelve a imprimir la de esa mesa.</span></div>
+      <div class="hoja">${d.mesas.map(m => `<div class="qr" data-url="${esc(url(m))}"><div class="cod">${svg(url(m))}</div><b>${esc(m.nombre || nomMesa(m))}</b><div class="e">📱 Escanea para pedir</div><div class="l">${esc(local)}</div></div>`).join('')}</div>
+      </body></html>`);
+    w.document.close();
+  },
+  qrAviso() { const s = solPend(D())[0]; if (s) abrirMesa(s.mesaId); },
+  solMenos(el) { UI.solAjustar(el, it => { it.q = Math.max(1, it.q - 1); }); },
+  solMas(el) { UI.solAjustar(el, it => { it.q = Math.min(10, it.q + 1); }); },
+  solQuitar(el) { UI.solAjustar(el, (it, items, i) => { items.splice(i, 1); }); },
+  solAjustar(el, f) {
+    const s = (D().solicitudes || []).find(x => x.id === el.dataset.s); if (!s || s.estado !== 'pendiente') return;
+    const aj = ajusteDe(s) || { version: s.version, items: s.items.map(it => ({ ...it })) }, i = +el.dataset.i;
+    if (!aj.items[i]) return; f(aj.items[i], aj.items, i); SOLAJ.set(s.id, aj); renderDrawer(true);
+  },
+  async solConfirmar(el) {
+    const d = D(), s = (d.solicitudes || []).find(x => x.id === el.dataset.s); if (!s || SOL_OCUP.has(s.id)) return;
+    const v = d.visitas.find(x => x.id === s.visitaId); if (!v || v.t.pago) { toast('La mesa ya no está abierta'); return; }
+    const aj = ajusteDe(s); if (aj && !aj.items.length) { toast('Sin platos: recházala'); return; }
+    const pedidoId = uid(); SOL_OCUP.add(s.id); renderDrawer(true);
+    try {
+      const r = await Mesa.fn('resolver', { id: s.id, version: s.version, decision: 'confirmar', pedidoId, ...(aj ? { items: aj.items.map(({ pid, q, nota }) => ({ pid, q, nota })) } : {}) });
+      const sol = r.solicitud, now = Clock.now(); ponerSolicitud(d, sol); SOLAJ.delete(s.id);
+      const items = sol.items.map(it => { const p = d.carta.find(x => x.id === it.pid) || {};
+        return { pid: it.pid, nom: it.nom, cat: p.cat, pre: it.pre, prep: p.prep, q: it.q, est: estProd(p), ...(it.nota ? { nota: it.nota } : {}) }; });
+      if (sol.nota) items[0] = { ...items[0], nota: [items[0].nota, '⚠️ ' + sol.nota].filter(Boolean).join(' · ') };
+      invD(d); const destinos = []; let n = 0;
+      for (const est of Object.keys(ESTACIONES)) { const its = items.filter(i => i.est === est); if (!its.length) continue;
+        const ped = A.pedido(v, its, now); ped.id = n++ ? `${pedidoId}_${n}` : pedidoId; Object.assign(ped, { est, origen: 'qr', solicitudId: sol.id });
+        d.movs.push(...movsVenta(d, ped, quienSoy(), now)); destinos.push(ESTACIONES[est].toLowerCase()); }
+      changed(); toast('✅ Pedido del QR enviado a ' + destinos.join(' y '));
+    } catch (e) {
+      if (e.solicitud) { ponerSolicitud(d, e.solicitud); SOLAJ.delete(s.id); changed(); }
+      toast(e.message === 'El cliente cambió su pedido' ? '⚠️ El cliente cambió su pedido: revísalo antes de confirmar' : e.message);
+    } finally { SOL_OCUP.delete(s.id); renderDrawer(true); }
+  },
+  solRechazar(el) {
+    SOLRECH = el.dataset.s; const ov = $('#solrech-ov'); ov.hidden = false;
+    ov.innerHTML = `<div class="bol" role="dialog" aria-label="Rechazar solicitud" style="text-align:left"><h3 style="text-align:center">Rechazar pedido del QR</h3>
+      <div style="font-size:13px;font-weight:700">¿Por qué? El cliente verá el motivo en su celular.</div>
+      <div class="dev-mot">${MOTIVOS_RECH.map(m => `<label><input type="radio" name="solmot" value="${m}">${m}</label>`).join('')}</div>
+      <input class="in" id="solrech-otro" placeholder="Detalle (opcional)" maxlength="80" style="width:100%">
+      <div class="row" style="margin-top:12px"><button class="btn dng" style="flex:1" data-act="solRechazarConfirmar">Rechazar</button><button class="btn" data-act="solRechazarCerrar">Cancelar</button></div></div>`; },
+  solRechazarCerrar() { $('#solrech-ov').hidden = true; SOLRECH = null; },
+  async solRechazarConfirmar() {
+    const d = D(), s = (d.solicitudes || []).find(x => x.id === SOLRECH); if (!s) return UI.solRechazarCerrar();
+    const sel = $('#solrech-ov [name="solmot"]:checked'); if (!sel) { toast('Elige el motivo'); return; }
+    const det = $('#solrech-otro').value.trim(), motivo = sel.value === 'Otro' ? det || 'Otro' : sel.value + (det ? ` (${det})` : '');
+    UI.solRechazarCerrar(); SOL_OCUP.add(s.id); renderDrawer(true);
+    try { const r = await Mesa.fn('resolver', { id: s.id, version: s.version, decision: 'rechazar', motivo }); ponerSolicitud(d, r.solicitud); SOLAJ.delete(s.id); changed(); toast('Solicitud rechazada · el cliente verá el motivo'); }
+    catch (e) { if (e.solicitud) { ponerSolicitud(d, e.solicitud); changed(); } toast(e.message === 'El cliente cambió su pedido' ? '⚠️ El cliente cambió su pedido: revísalo de nuevo' : e.message); }
+    finally { SOL_OCUP.delete(s.id); renderDrawer(true); }
+  },
+  async solAtender(el) {
+    const d = D(), s = (d.solicitudes || []).find(x => x.id === el.dataset.s); if (!s || SOL_OCUP.has(s.id)) return;
+    SOL_OCUP.add(s.id); renderDrawer(true);
+    try { const r = await Mesa.fn('atender', { id: s.id }); ponerSolicitud(d, r.solicitud); changed(); }
+    catch (e) { toast(e.message); }
+    finally { SOL_OCUP.delete(s.id); renderDrawer(true); }
+  },
   async bolAnular(el) { const v = D().visitas.find(x => x.id === el.dataset.v), b = v?.boleta; if (!b?.folio || v.nota || !esAdmin()) return;
     if (!confirm(`¿Anular la ${b.tipo === 33 ? 'factura' : 'boleta'} N° ${b.folio} por ${money(b.total)}? Se emite una nota de crédito que la anula ante el SII.`)) return;
     v.nota = { modo: 'proveedor', tipo: 61, ts: Clock.now(), estado: 'pendiente', items: b.items, neto: b.neto, iva: b.iva, total: b.total,
@@ -2435,12 +2592,14 @@ const UI = {
 const ROLES = { dueno: 'Dueño', admin: 'Administrador', cajero: 'Cajero', anfitrion: 'Anfitrión', mesero: 'Mesero', cocina: 'Cocina / Barra' };
 const TODAS_VISTAS = ['sala', 'reservas', 'espera', 'cocina', 'barra', 'caja', 'inventario', 'analitica', 'config'];
 const VISTAS_ROL = { dueno: TODAS_VISTAS, admin: TODAS_VISTAS, cajero: ['sala', 'reservas', 'espera', 'cocina', 'barra', 'caja', 'inventario', 'analitica'], anfitrion: ['sala', 'reservas', 'espera'], mesero: ['sala', 'espera', 'cocina', 'barra'], cocina: ['cocina', 'barra'] };
-const COLECCIONES = [['zonas', 'zonas'], ['mesas', 'mesas'], ['carta', 'productos'], ['staff', 'personal'], ['reservas', 'reservas'], ['espera', 'espera'], ['visitas', 'visitas'], ['cajas', 'cajas'], ['insumos', 'insumos'], ['movs', 'movimientos']];
+const COLECCIONES = [['zonas', 'zonas'], ['mesas', 'mesas'], ['carta', 'productos'], ['staff', 'personal'], ['reservas', 'reservas'], ['espera', 'espera'], ['visitas', 'visitas'], ['cajas', 'cajas'], ['insumos', 'insumos'], ['movs', 'movimientos'], ['solicitudes', 'solicitudes']];
 const TABLAS_CONFIG = ['zonas', 'mesas', 'productos', 'personal'];
 // Tablas que el local lee y escribe, y las opcionales: si su migración no se ha ejecutado, la app sigue
 // funcionando y esos datos quedan en la copia de este equipo.
-const TABLAS_LOCAL = ['zonas', 'mesas', 'productos', 'personal', 'reservas', 'espera', 'visitas', 'pedidos', 'cajas', 'insumos', 'movimientos'];
-const OPCIONALES = { cajas: '002_cajas.sql', insumos: '004_inventario.sql', movimientos: '004_inventario.sql' };
+const TABLAS_LOCAL = ['zonas', 'mesas', 'productos', 'personal', 'reservas', 'espera', 'visitas', 'pedidos', 'cajas', 'insumos', 'movimientos', 'solicitudes'];
+// Tablas que escribe solo el servidor (la función aforia-mesa): la app las lee y las recibe en vivo, nunca las sube.
+const SOLO_LECTURA = new Set(['solicitudes']);
+const OPCIONALES = { cajas: '002_cajas.sql', insumos: '004_inventario.sql', movimientos: '004_inventario.sql', solicitudes: '006_mesa_qr.sql' };
 const COL_DE = Object.fromEntries(COLECCIONES.map(([c, t]) => [t, c]));
 const esAdmin = () => !NUBE || ['dueno', 'admin'].includes(Nube.rol);
 const vistasRol = () => NUBE ? (VISTAS_ROL[Nube.rol] || ['sala']) : TODAS_VISTAS;
@@ -2572,7 +2731,7 @@ const Nube = {
     d.zonas = R.zonas.map(r => r.data); d.mesas = R.mesas.map(r => r.data);
     d.carta = R.productos.map(r => r.data); d.staff = R.personal.map(r => r.data);
     d.reservas = R.reservas.map(r => r.data); d.espera = R.espera.map(r => r.data); d.cajas = R.cajas.map(r => r.data);
-    d.insumos = R.insumos.map(r => r.data); d.movs = R.movimientos.map(r => r.data);
+    d.insumos = R.insumos.map(r => r.data); d.movs = R.movimientos.map(r => r.data); d.solicitudes = R.solicitudes.map(r => r.data);
     if (this.faltan.size) { const r = leerRespaldo(localStorage, this.user.id, id);
       for (const t of this.faltan) if (r?.d?.[COL_DE[t]]) d[COL_DE[t]] = r.d[COL_DE[t]]; }
     const porVisita = new Map();
@@ -2668,12 +2827,12 @@ const Nube = {
       if (this.snap.get(k) !== c) (up[t] ??= []).push({ fila: { local_id: L, id, data, ...extra }, c });
     };
     for (const [col, t] of COLECCIONES) for (const it of (d[col] || [])) {
-      if (this.faltan.has(t)) continue;
+      if (this.faltan.has(t) || SOLO_LECTURA.has(t)) continue;
       if (t === 'visitas') { const { pedidos, ...v } = it; add('visitas', it.id, v); for (const p of pedidos) add('pedidos', p.id, p, { visita_id: it.id }); }
       else add(t, it.id, it);
     }
     const del = {};
-    for (const k of this.snap.keys()) if (!vistos.has(k)) { const i = k.indexOf(':'); (del[k.slice(0, i)] ??= []).push(k.slice(i + 1)); }
+    for (const k of this.snap.keys()) if (!vistos.has(k)) { const i = k.indexOf(':'), t = k.slice(0, i); if (!SOLO_LECTURA.has(t)) (del[t] ??= []).push(k.slice(i + 1)); }
     if (!admin) for (const t of TABLAS_CONFIG) { delete up[t]; delete del[t]; }
     const c = canon(d.config);
     return { up, del, cfg: c !== this.cfgSnap && admin ? c : null };
@@ -2765,8 +2924,9 @@ const Nube = {
         const nueva = { ...row.data, pedidos: [...(i >= 0 ? d.visitas[i].pedidos : []), ...pend.map(x => x.data)].sort((a, b) => a.ts - b.ts) };
         if (i >= 0) d.visitas[i] = nueva; else d.visitas.push(nueva);
       } else {
-        const a = d[COL_DE[t]], i = a.findIndex(x => x.id === row.id);
+        const a = (d[COL_DE[t]] ||= []), i = a.findIndex(x => x.id === row.id);
         if (i >= 0) a[i] = row.data; else a.push(row.data);
+        if (t === 'solicitudes' && i < 0 && row.data.estado === 'pendiente') avisoSolicitud(d, row.data);
       }
     }
     this.aplicado(t === 'zonas' || t === 'mesas');
@@ -2964,7 +3124,7 @@ addEventListener('offline', () => { if (NUBE && Nube.local) Nube.setEstado('offl
 addEventListener('pagehide', () => { if (NUBE) Nube.respaldar(true); });
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost'))
   addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(e => console.warn('Service worker', e)));
-document.addEventListener('keydown', ev => { if (ev.key === 'Escape') { if (!$('#maq-ov').hidden) { if ($('#maq-ov .spin')) return; $('#maq-ov').hidden = true; return; } if (!$('#boleta-ov').hidden) { $('#boleta-ov').hidden = true; return; } if (!$('#dev-ov').hidden) { UI.devolverCerrar(); return; } if (!$('#receta-ov').hidden) { UI.recCerrar(); return; } cerrarDrawer(); hideTip(); } });
+document.addEventListener('keydown', ev => { if (ev.key === 'Escape') { if (!$('#maq-ov').hidden) { if ($('#maq-ov .spin')) return; $('#maq-ov').hidden = true; return; } if (!$('#boleta-ov').hidden) { $('#boleta-ov').hidden = true; return; } if (!$('#dev-ov').hidden) { UI.devolverCerrar(); return; } if (!$('#solrech-ov').hidden) { UI.solRechazarCerrar(); return; } if (!$('#receta-ov').hidden) { UI.recCerrar(); return; } cerrarDrawer(); hideTip(); } });
 window.addEventListener('beforeunload', ev => {
   if (NUBE) { if (Nube.pendiente()) { Nube.enviar(); ev.preventDefault(); ev.returnValue = ''; } return; }
   if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; } S.reloj = { sim: Clock.now(), real: Date.now() }; try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { } });
@@ -2981,7 +3141,7 @@ setInterval(() => { if (!S.sede) return; if (cerrarVisitasViejas()) changed(); c
 $('#sim-speed').value = String(Clock.speed);
 tickReloj();
 if (NUBE) Nube.iniciar();
-window.SMR = { S: () => S, A, ACT: () => ACT, changed, abrirMesa, UI, Clock, SIM, Nube, generarHistorial, analizar: () => analizar(D(), ...rangoFechas()) };
+window.SMR = { S: () => S, A, ACT: () => ACT, changed, abrirMesa, UI, Clock, SIM, Nube, solPendMesa, generarHistorial, analizar: () => analizar(D(), ...rangoFechas()) };
 </script>
 </body>
 </html>
