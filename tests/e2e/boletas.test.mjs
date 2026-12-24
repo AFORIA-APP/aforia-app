@@ -61,3 +61,75 @@ test('sin iniciar sesión, conectar un proveedor no está disponible', async () 
     assert.deepEqual(errores, []);
   } finally { await cerrar(); }
 });
+
+const emitidos = p => p.evaluate(() => window.__bol.calls.filter(c => c.accion === 'emitir'));
+
+test('al cobrar se emite la boleta real y se envía al correo del cliente', async () => {
+  const { page: p, errores, cerrar } = await abrirApp({ nube: true });
+  try {
+    await registrarYCrearLocal(p); await conectarOpenFactura(p);
+    await p.click('[data-v="sala"]'); await sentarYPedir(p, 'Mesa Bol');
+    await p.fill('#pg-correo', 'ana@test.cl'); await p.locator('#pg-correo').dispatchEvent('change');
+    await p.click('[data-act="cobrar"]'); await p.waitForTimeout(700);
+    const v = await visita(p, 'Mesa Bol'), em = await emitidos(p);
+    assert.equal(em.length, 1); assert.equal(em[0].doc.tipo, 39); assert.equal(em[0].doc.total, v.total);
+    assert.equal(em[0].doc.correo, 'ana@test.cl'); assert.equal(em[0].llave, v.id + '-39');
+    assert.ok(!('propina' in em[0].doc));
+    assert.equal(v.boleta.estado, 'emitida'); assert.equal(v.boleta.folio, 752954); assert.equal(v.boleta.prueba, true);
+    const ov = await p.locator('#boleta-ov').innerText();
+    assert.match(ov, /N° 752954/); assert.match(ov, /PRUEBA/); assert.match(ov, /HAULMER CHILE SPA/); assert.match(ov, /ana@test\.cl/);
+    assert.deepEqual(errores, []);
+  } finally { await cerrar(); }
+});
+
+test('factura: el RUT se valida y los datos de la empresa se completan solos', async () => {
+  const { page: p, errores, cerrar } = await abrirApp({ nube: true });
+  try {
+    await registrarYCrearLocal(p); await conectarOpenFactura(p);
+    await p.click('[data-v="sala"]'); await sentarYPedir(p, 'Mesa Fac');
+    await p.check('#pg-factura'); await p.waitForTimeout(150);
+    await p.fill('#pg-rut', '76430498-4'); await p.click('[data-act="bolBuscarRut"]'); await p.waitForTimeout(250);
+    assert.match(await p.locator('#toast').innerText(), /RUT no válido/);
+    assert.equal((await p.evaluate(() => window.__bol.calls.filter(c => c.accion === 'contribuyente'))).length, 0);
+    await p.click('[data-act="cobrar"]'); await p.waitForTimeout(250);
+    assert.match(await p.locator('#toast').innerText(), /RUT de la empresa/);
+    assert.equal((await visita(p, 'Mesa Fac')).t.pago, undefined);
+    await p.fill('#pg-rut', '76.430.498-5'); await p.click('[data-act="bolBuscarRut"]'); await p.waitForTimeout(300);
+    assert.match(await p.locator('#pg-receptor').innerText(), /HOSTY SPA/);
+    await p.click('[data-act="cobrar"]'); await p.waitForTimeout(700);
+    const v = await visita(p, 'Mesa Fac'), [e] = await emitidos(p);
+    assert.equal(e.doc.tipo, 33); assert.equal(e.doc.receptor.rut, '76430498-5'); assert.equal(e.llave, v.id + '-33');
+    assert.equal(v.boleta.tipo, 33); assert.equal(v.boleta.receptor.razon, 'HOSTY SPA');
+    assert.match(await p.locator('#boleta-ov').innerText(), /FACTURA ELECTRÓNICA/);
+    assert.deepEqual(errores, []);
+  } finally { await cerrar(); }
+});
+
+test('"Emito en otro sistema": se anota el N° de boleta sin llamar a ningún proveedor', async () => {
+  const { page: p, errores, cerrar } = await abrirApp();
+  try {
+    await p.click('[data-s="piso21"]'); await p.waitForTimeout(2500);
+    await p.click('[data-v="config"]'); await p.check('[data-chg="bolModo"][value="externo"]'); await p.waitForTimeout(150);
+    await p.click('[data-v="sala"]'); await sentarYPedir(p, 'Mesa Ext');
+    await p.fill('#pg-folio', '1234'); await p.locator('#pg-folio').dispatchEvent('change');
+    await p.click('[data-act="cobrar"]'); await p.waitForTimeout(400);
+    const v = await visita(p, 'Mesa Ext');
+    assert.equal(v.boleta.modo, 'externo'); assert.equal(v.boleta.folio, 1234); assert.equal(v.boleta.estado, 'emitida');
+    assert.match(await p.locator('#boleta-ov').innerText(), /N° 1234/);
+    assert.deepEqual(errores, []);
+  } finally { await cerrar(); }
+});
+
+test('una cuenta de $0 no genera boleta', async () => {
+  const { page: p, errores, cerrar } = await abrirApp();
+  try {
+    await p.click('[data-s="piso21"]'); await p.waitForTimeout(2500);
+    await p.evaluate(() => { for (const x of SMR.S().sedes[SMR.S().sede].carta) x.pre = 0; });
+    await p.click('[data-v="config"]'); await p.click('[data-v="sala"]'); await sentarYPedir(p, 'Mesa Cero');
+    await p.click('[data-act="cobrar"]'); await p.waitForTimeout(400);
+    const v = await visita(p, 'Mesa Cero');
+    assert.ok(v.t.pago); assert.equal(v.boleta, undefined);
+    assert.equal(await p.locator('#boleta-ov').isHidden(), true);
+    assert.deepEqual(errores, []);
+  } finally { await cerrar(); }
+});

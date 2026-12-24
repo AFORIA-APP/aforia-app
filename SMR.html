@@ -157,6 +157,7 @@ table.t tr:hover td{background:#f8fafc}
 @keyframes gira{to{transform:rotate(360deg)}}
 #boleta-ov,#receta-ov{position:fixed;inset:0;z-index:250;background:#0f172acc;display:flex;align-items:center;justify-content:center;padding:20px}
 #boleta-ov[hidden],#receta-ov[hidden]{display:none}
+.bol-pend{background:#fff7ed;color:#9a3412;border-radius:10px;padding:8px 10px;margin-top:10px;font-size:12px;text-align:left}
 .inv-neg{color:#dc2626;font-weight:700}.inv-bajo{color:#b45309;font-weight:700}
 .bol{background:#fff;color:#0f172a;border-radius:16px;padding:22px;width:380px;max-width:100%;max-height:92vh;overflow:auto;text-align:center;font-size:13px;box-shadow:0 20px 60px #0008}
 .bol h3{margin:0 0 4px;font-size:17px}
@@ -387,6 +388,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { movsVenta, movsDevolucion, stockMap, faltantes, bajoMinimo, costoProducto, consumoPeriodo, normalizarCantidad } from './js/inventario.js';
+import { armarDocumento, normalizarRut } from './js/dte.js';
 import { guardarRespaldo, leerRespaldo, guardarCuenta, leerCuenta, borrarDeOtros, esErrorDeRed } from './js/respaldo.js';
 
 /* =====================================================================
@@ -617,37 +619,83 @@ const Boletas = {
     }
     return data;
   },
+  enCurso: new Set(), pdfs: new Map(), ovId: null,
+  doc(b) { return { tipo: b.tipo, fecha: fechaDe(b.ts), items: b.items, neto: b.neto, iva: b.iva, total: b.total,
+    ...(b.receptor ? { receptor: b.receptor } : {}), ...(b.referencia ? { referencia: b.referencia } : {}), ...(b.correo ? { correo: b.correo } : {}) }; },
+  // Emite el documento pendiente de una visita. Nunca lanza: si falla, queda pendiente con el motivo.
+  async emitir(v0) {
+    const id = v0.id, buscar = () => D().visitas.find(x => x.id === id) || v0, b0 = buscar().boleta;
+    if (!b0 || b0.modo !== 'proveedor' || b0.estado === 'emitida' || Boletas.enCurso.has(id)) return false;
+    Boletas.enCurso.add(id); Boletas.repintar(id);
+    let ok = false;
+    try {
+      const r = await Boletas.fn('emitir', { doc: Boletas.doc(b0), llave: `${id}-${b0.tipo}` });
+      const b = buscar().boleta; Object.assign(b, { folio: r.folio, token: r.token, prueba: !!r.prueba, estado: 'emitida' }); delete b.error; delete b.reintentar;
+      if (r.pdf) Boletas.pdfs.set(id, r.pdf); ok = true;
+    } catch (e) {
+      const b = buscar().boleta; if (b) Object.assign(b, { estado: 'pendiente', error: e.message, reintentar: e.reintentar !== false, intentos: (b.intentos || 0) + 1 });
+    } finally { Boletas.enCurso.delete(id); }
+    changed(); Boletas.repintar(id); return ok;
+  },
+  repintar(id) { const ov = $('#boleta-ov'); if (Boletas.ovId === id && ov && !ov.hidden) { const v = D().visitas.find(x => x.id === id); if (v) verBoleta(v); } },
+  descargar(nombre, b64) { const bin = atob(b64), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([u8], { type: 'application/pdf' })); a.download = nombre; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); },
 };
-function emitirBoleta(d, v, now) {
+const fechaDe = ts => { const f = new Date(ts); return `${f.getFullYear()}-${String(f.getMonth() + 1).padStart(2, '0')}-${String(f.getDate()).padStart(2, '0')}`; };
+const NOM_DOC = { 39: 'Boleta electrónica', 33: 'Factura electrónica', 61: 'Nota de crédito electrónica' };
+// Emisor que aparece en el documento: el que entregó el proveedor conectado o el escrito a mano en modo prueba.
+function emisorDe(d, b) { const c = cfgBoleta(d);
+  if (b?.modo === 'proveedor' && c.emisor) return c.emisor;
+  return { razon: c.razon || SEDES[S.sede]?.nombre || 'Local', rut: c.rut, giro: c.giro, dir: c.dir, comuna: c.comuna }; }
+// Registra el documento de una visita pagada según el modo del local. Devuelve null si la cuenta es $0.
+// opts: { receptor } para factura y { folio } para "Emito en otro sistema". En modo proveedor queda
+// "pendiente" hasta que Boletas.emitir() la confirme con el folio real.
+function emitirBoleta(d, v, now, opts = {}) {
   if (v.boleta) return v.boleta;
-  const c = cfgBoleta(d), total = v.total ?? totalVisita(v), neto = Math.round(total / (1 + IVA));
-  const agrup = {}; for (const p of v.pedidos) for (const i of p.items) { const k = i.nom + '|' + i.pre; (agrup[k] ||= { nom: i.nom, pre: i.pre, q: 0 }).q += i.q; }
-  const folio = Math.max(c.folio || 0, ...d.visitas.map(x => x.boleta?.folio || 0)) + 1;
-  return v.boleta = { folio, tipo: 39, ts: now, items: Object.values(agrup), neto, iva: total - neto, total, propina: v.propina || 0, metodo: v.metodo, modo: c.modo || 'prueba' };
+  const c = cfgBoleta(d), modo = c.modo === 'proveedor' && !NUBE ? 'prueba' : c.modo;
+  const receptor = modo === 'proveedor' ? opts.receptor || null : null;
+  const doc = armarDocumento(v, { tipo: receptor ? 33 : 39, receptor, ahora: now }); if (!doc) return null;
+  const b = { modo, tipo: doc.tipo, ts: now, items: doc.items, neto: doc.neto, iva: doc.iva, total: doc.total, propina: v.propina || 0, metodo: v.metodo, estado: 'emitida' };
+  if (modo === 'prueba') b.folio = Math.max(c.folio || 0, ...d.visitas.map(x => x.boleta?.modo === 'prueba' || !x.boleta?.modo ? x.boleta?.folio || 0 : 0)) + 1;
+  if (modo === 'externo') b.folio = Number(opts.folio) > 0 ? Math.round(Number(opts.folio)) : null;
+  if (modo === 'proveedor') Object.assign(b, { folio: null, estado: 'pendiente', intentos: 0, ...(receptor ? { receptor } : {}), ...(opts.correo ? { correo: opts.correo } : {}) });
+  return v.boleta = b;
 }
 function textoBoleta(d, v) {
-  const b = v.boleta, c = cfgBoleta(d), nom = c.razon || SEDES[S.sede]?.nombre || 'Local';
-  return [`${nom}${c.rut ? ' · RUT ' + c.rut : ''}`, `Boleta electrónica N° ${b.folio}${b.modo === 'prueba' ? ' (PRUEBA, sin validez tributaria)' : ''}`, fts(b.ts),
+  const b = v.boleta, e = emisorDe(d, b), nombre = NOM_DOC[b.tipo] || NOM_DOC[39];
+  return [`${e.razon}${e.rut ? ' · RUT ' + e.rut : ''}`, `${nombre} ${b.folio ? 'N° ' + b.folio : '(N° en proceso)'}${b.modo === 'prueba' || b.prueba ? ' (PRUEBA, sin validez tributaria)' : ''}`, fts(b.ts),
+    b.receptor ? `Cliente: ${b.receptor.razon} · RUT ${b.receptor.rut}` : '',
     ...b.items.map(i => `${i.q} x ${i.nom}  ${money(i.pre * i.q)}`), `Neto ${money(b.neto)} · IVA ${money(b.iva)}`, `TOTAL ${money(b.total)}`,
     b.propina ? `Propina voluntaria ${money(b.propina)}` : '', `Pago: ${b.metodo}`, '¡Gracias por tu visita!'].filter(Boolean).join('\n');
 }
 function verBoleta(v) {
-  const d = D(), b = v.boleta, c = cfgBoleta(d); if (!b) return;
-  const ov = $('#boleta-ov'); ov.hidden = false;
-  ov.innerHTML = `<div class="bol" role="dialog" aria-label="Boleta electrónica">
-    ${b.modo === 'prueba' ? '<div class="bol-prueba">MODO PRUEBA · sin validez tributaria</div>' : ''}
-    <h3>${esc(c.razon || SEDES[S.sede]?.nombre || 'Local')}</h3>
-    <div class="muted">${c.rut ? 'RUT ' + esc(c.rut) : 'RUT sin configurar'}${c.giro ? ' · ' + esc(c.giro) : ''}</div>
-    ${c.dir ? `<div class="muted">${esc(c.dir)}${c.comuna ? ', ' + esc(c.comuna) : ''}</div>` : ''}
-    <div class="bol-tit">BOLETA ELECTRÓNICA<br>N° ${b.folio}</div>
+  const d = D(), b = v.boleta; if (!b) return;
+  const e = emisorDe(d, b), ov = $('#boleta-ov'); ov.hidden = false; Boletas.ovId = v.id;
+  const pend = b.modo === 'proveedor' && b.estado !== 'emitida', enviando = Boletas.enCurso.has(v.id);
+  const aviso = b.modo === 'prueba' ? '<div class="bol-prueba">MODO PRUEBA · sin validez tributaria</div>'
+    : b.prueba ? '<div class="bol-prueba">PRUEBA · emitida en el ambiente de pruebas del proveedor, no va al SII</div>'
+    : b.modo === 'externo' ? '<div class="bol-prueba" style="background:#e0f2fe;color:#075985">Emitida en otro sistema · Aforia solo registra el N°</div>' : '';
+  const nro = b.folio ? `N° ${b.folio}` : b.modo === 'externo' ? 'Sin N° anotado' : enviando ? 'Emitiendo…' : 'N° pendiente';
+  ov.innerHTML = `<div class="bol" role="dialog" aria-label="${NOM_DOC[b.tipo]}">
+    ${aviso}
+    <h3>${esc(e.razon || 'Local')}</h3>
+    <div class="muted">${e.rut ? 'RUT ' + esc(e.rut) : 'RUT sin configurar'}${e.giro ? ' · ' + esc(e.giro) : ''}</div>
+    ${e.dir ? `<div class="muted">${esc(e.dir)}${e.comuna ? ', ' + esc(e.comuna) : ''}</div>` : ''}
+    <div class="bol-tit">${NOM_DOC[b.tipo].toUpperCase()}<br>${nro}</div>
     <div class="muted">${fts(b.ts)}</div>
+    ${b.receptor ? `<div class="muted" style="margin-top:6px">Cliente: <b>${esc(b.receptor.razon)}</b> · RUT ${esc(b.receptor.rut)}<br>${esc(b.receptor.giro || '')}</div>` : ''}
+    ${pend ? `<div class="bol-pend">${enviando ? '⏳ Emitiendo con tu proveedor…' : `⏳ Quedó pendiente: ${esc(b.error || 'se emitirá en un momento')}. ${b.reintentar === false ? 'Revisa el detalle y vuelve a intentar.' : 'Se reintentará sola; el pago ya está registrado.'}`}
+      ${enviando ? '' : `<div style="margin-top:6px"><button class="btn sm" data-act="bolReintentar" data-v="${v.id}">Reintentar ahora</button></div>`}</div>` : ''}
+    ${b.modo === 'externo' ? `<label class="f" style="margin-top:8px;text-align:left">N° de boleta del otro sistema<input class="in mono" type="number" min="1" value="${b.folio || ''}" data-chg="bolFolioExt" data-v="${v.id}"></label>` : ''}
     <table>${b.items.map(i => `<tr><td>${i.q} × ${esc(i.nom)}</td><td class="n">${money(i.pre * i.q)}</td></tr>`).join('')}
       <tr class="sep"><td>Neto</td><td class="n">${money(b.neto)}</td></tr><tr><td>IVA 19%</td><td class="n">${money(b.iva)}</td></tr>
       <tr class="btot"><td>Total</td><td class="n">${money(b.total)}</td></tr>
       ${b.propina ? `<tr><td>Propina voluntaria (no afecta a IVA)</td><td class="n">${money(b.propina)}</td></tr>` : ''}
       <tr><td>Medio de pago</td><td class="n">${esc(b.metodo || '')}</td></tr></table>
-    <label class="f" style="margin-top:12px">Enviar al cliente<input class="in" id="bol-dest" placeholder="Correo o WhatsApp (+569…)"></label>
-    <div class="row" style="margin-top:10px"><button class="btn pri" style="flex:1" data-act="bolEnviar" data-v="${v.id}">📲 Enviar boleta</button><button class="btn" data-act="bolCerrar">Cerrar</button></div>
+    ${b.correo && b.modo === 'proveedor' ? `<p class="muted" style="font-size:12px;margin:8px 0 0">${b.estado === 'emitida' ? '📧 Enviada' : '📧 Se enviará'} por correo a <b>${esc(b.correo)}</b>.</p>` : ''}
+    ${b.token ? `<button class="btn" style="width:100%;margin-top:10px" data-act="bolPdf" data-v="${v.id}">⬇ Descargar PDF</button>` : ''}
+    <label class="f" style="margin-top:12px">Enviar al cliente<input class="in" id="bol-dest" placeholder="Correo o WhatsApp (+569…)" value="${esc(b.enviada || '')}"></label>
+    <div class="row" style="margin-top:10px"><button class="btn pri" style="flex:1" data-act="bolEnviar" data-v="${v.id}">📲 Enviar</button><button class="btn" data-act="bolCerrar">Cerrar</button></div>
   </div>`;
 }
 const resTs = r => tsDe(r.fecha, r.hora);
@@ -1247,6 +1295,25 @@ function verMaquina(txt, error) {
 }
 const esTarjeta = m => m === 'Débito' || m === 'Crédito';
 function cuentaPago(v) { const consumo = totalVisita(v), propina = Math.round(consumo * PAGO.pct / 100), total = consumo + propina, pagado = sum(PAGO.pagos.map(x => x.monto)); return { consumo, propina, total, pagado, falta: Math.max(0, total - pagado) }; }
+function seccionDocumento() {
+  const c = cfgBoleta(D());
+  if (c.modo === 'externo') return `<input class="in mono" id="pg-folio" type="number" min="1" style="width:100%;margin-top:6px" placeholder="N° de boleta de tu otro sistema (opcional)" value="${esc(PAGO.folio || '')}" data-chg="pagoDoc" data-k="folio">`;
+  if (c.modo !== 'proveedor' || !NUBE) return '';
+  const r = PAGO.receptor, fac = !!PAGO.factura;
+  return `<div class="pg-doc" style="margin-top:8px">
+    <label class="row" style="gap:6px;font-size:13px;cursor:pointer"><input type="checkbox" id="pg-factura" data-chg="pagoFactura" ${fac ? 'checked' : ''}> Factura para empresa</label>
+    ${fac ? `<div class="row" style="margin-top:6px"><input class="in mono" id="pg-rut" style="flex:1" placeholder="RUT de la empresa" value="${esc(PAGO.rut || '')}" data-chg="pagoDoc" data-k="rut"><button class="btn sm" data-act="bolBuscarRut">Buscar</button></div>
+      <div id="pg-receptor" class="muted" style="font-size:12px;margin-top:4px">${r ? `✅ <b>${esc(r.razon)}</b> · ${esc(r.giro || '')} · ${esc(r.dir || '')}${r.comuna ? ', ' + esc(r.comuna) : ''}`
+        : PAGO.manual ? '' : 'Escribe el RUT y presiona Buscar: los datos de la empresa se completan solos. <a href="#" data-act="pagoManual">Escribirlos a mano</a>'}</div>
+      ${PAGO.manual && !r ? `<div class="form" style="margin-top:4px">${[['razon', 'Razón social'], ['giro', 'Giro'], ['dir', 'Dirección'], ['comuna', 'Comuna']].map(([k, l]) => `<input class="in" placeholder="${l}" value="${esc(PAGO.man?.[k] || '')}" data-chg="pagoMan" data-k="${k}">`).join('')}</div>` : ''}` : ''}
+    <input class="in" id="pg-correo" type="email" style="width:100%;margin-top:6px" placeholder="Correo del cliente para enviarle la ${fac ? 'factura' : 'boleta'} (opcional)" value="${esc(PAGO.correo || '')}" data-chg="pagoDoc" data-k="correo"></div>`;
+}
+// Receptor de la factura: el encontrado por RUT o el escrito a mano. null si falta algo.
+function receptorPago() {
+  if (!PAGO.factura) return null; if (PAGO.receptor) return PAGO.receptor;
+  const rut = normalizarRut(PAGO.rut), m = PAGO.man || {};
+  return PAGO.manual && rut && m.razon && m.giro && m.dir && m.comuna ? { rut, razon: m.razon, giro: m.giro, dir: m.dir, comuna: m.comuna } : null;
+}
 function renderPago(v) {
   const c = cuentaPago(v), el = $('#dr-pago'); if (!el) return;
   el.innerHTML = `<div class="tot"><span>Consumo</span><b>${money(c.consumo)}</b></div>
@@ -1261,6 +1328,7 @@ function renderPago(v) {
       <div class="row" style="margin-top:6px"><button class="btn" style="flex:1" data-act="pagoAgregar">＋ ${Maquina.activa() && esTarjeta(PAGO.metodo || METODOS[0]) ? 'Anotar a mano' : 'Agregar pago'}</button>
         ${[2, 3, 4].map(n => `<button class="btn sm" data-act="pagoDividir" data-n="${n}" title="Dividir en ${n} partes iguales">÷${n}</button>`).join('')}</div>
       <p class="muted" style="font-size:12px;margin:6px 0 0">${PAGO.pagos.length ? `Falta ${money(c.falta)}.` : 'Para pagar con un solo medio, presiona Cobrar. Para dividir la cuenta o mezclar medios, agrega pagos.'}</p></div>` : ''}
+    ${seccionDocumento()}
     <button class="btn ok" data-act="cobrar" ${PAGO.pagos.length && c.falta > 0 ? 'disabled' : ''}>${!PAGO.pagos.length && Maquina.activa() && esTarjeta(PAGO.metodo || METODOS[0]) ? '📲 Cobrar en la máquina' : '💳 ' + (PAGO.pagos.length ? 'Finalizar cobro' : 'Cobrar')} ${money(c.total)}</button>`;
 }
 let AN = { r: '30', desde: null, hasta: null };
@@ -2074,12 +2142,14 @@ const UI = {
   pedEntregar(el) { const v = ctxVisita(el.dataset.v), p = v?.pedidos.find(p => p.id === el.dataset.p); if (p) { A.entregar(p, Clock.now()); changed(); } },
   pedirCuenta() { const v = ACT.get(SEL); if (v) { A.cuenta(v, Clock.now()); changed(); renderDrawer(true); } },
   cobrar() { const v = ACT.get(SEL); if (!v) return; const now = Clock.now(), c = cuentaPago(v);
+    const receptor = receptorPago(); if (PAGO.factura && !receptor && cfgBoleta(D()).modo === 'proveedor') { toast('Busca el RUT de la empresa (o escribe sus datos) para emitir la factura'); return; }
     let pagos = PAGO.pagos.map(x => ({ ...x, ts: now }));
     if (!pagos.length && Maquina.activa() && esTarjeta($('#pg-metodo')?.value || METODOS[0])) { $('#pg-monto').value = c.total; return UI.pagoMaquina(); }
     if (!pagos.length) { const metodo = $('#pg-metodo')?.value || METODOS[0], auth = $('#pg-auth')?.value.trim(); pagos = [{ metodo, monto: c.total, ts: now, ...(auth ? { auth } : {}) }]; }
     else if (c.falta > 0) { toast(`Falta ${money(c.falta)} por pagar`); return; }
     const vuelto = Math.max(0, sum(pagos.map(x => x.monto)) - c.total); if (vuelto) pagos[pagos.length - 1].vuelto = vuelto;
-    A.cobrar(v, null, PAGO.pct, now, pagos); emitirBoleta(D(), v, now); PAGO = { v: null, pct: 10, pagos: [] }; changed(); renderDrawer(true); verBoleta(v);
+    A.cobrar(v, null, PAGO.pct, now, pagos); const b = emitirBoleta(D(), v, now, { receptor, folio: PAGO.folio, correo: PAGO.correo && /@/.test(PAGO.correo) ? PAGO.correo : '' });
+    PAGO = { v: null, pct: 10, pagos: [] }; changed(); renderDrawer(true); if (b) { verBoleta(v); if (b.modo === 'proveedor') Boletas.emitir(v); }
     if (vuelto) toast(`Vuelto: ${money(vuelto)}`); },
   cajaAbrir() { const d = D(); if (cajaAbierta(d)) return; d.cajas.push({ id: uid(), apertura: Clock.now(), fondo: Math.max(0, Math.round(+$('#cj-fondo').value || 0)), abiertaPor: quienSoy(), movs: [] }); changed(); renderCaja(); toast('Caja abierta'); },
   cajaRetiro() { const c = cajaAbierta(D()); if (!c) return; const monto = Math.round(+$('#cj-ret-monto').value), motivo = $('#cj-ret-motivo').value.trim() || 'Retiro'; if (!(monto > 0)) { toast('Ingresa un monto'); return; }
@@ -2161,11 +2231,26 @@ const UI = {
   pagoQuitar(el) { PAGO.pagos.splice(+el.dataset.i, 1); const v = ACT.get(SEL); if (v) renderPago(v); },
   pagoDividir(el) { const v = ACT.get(SEL); if (!v) return; const c = cuentaPago(v), n = +el.dataset.n, parte = Math.ceil(c.total / n);
     $('#pg-monto').value = Math.min(parte, c.falta); toast(`${n} partes de ${money(parte)}`); },
-  verBoleta() { const v = ACT.get(SEL); if (v) { if (!v.boleta) { emitirBoleta(D(), v, v.t.pago || Clock.now()); changed(); } verBoleta(v); } },
+  verBoleta() { const v = ACT.get(SEL); if (!v) return; if (!v.boleta) { if (!emitirBoleta(D(), v, v.t.pago || Clock.now())) { toast('Esta cuenta es de $0: no lleva boleta'); return; } changed(); if (v.boleta.modo === 'proveedor') Boletas.emitir(v); } verBoleta(v); },
+  pagoDoc(el) { PAGO[el.dataset.k] = el.value.trim(); },
+  pagoMan(el) { (PAGO.man ||= {})[el.dataset.k] = el.value.trim(); },
+  pagoFactura(el) { PAGO.factura = el.checked; const v = ACT.get(SEL); if (v) renderPago(v); },
+  pagoManual(el, ev) { ev?.preventDefault?.(); PAGO.manual = true; const v = ACT.get(SEL); if (v) renderPago(v); },
+  async bolBuscarRut() { const raw = $('#pg-rut')?.value ?? ''; PAGO.rut = raw.trim(); const rut = normalizarRut(raw); const v = ACT.get(SEL);
+    if (!rut) { toast('RUT no válido: revisa los números y el dígito verificador'); return; }
+    try { PAGO.receptor = await Boletas.fn('contribuyente', { rut }); PAGO.rut = rut; if (v) renderPago(v); }
+    catch (e) { if (e.reintentar) { PAGO.manual = true; if (v) renderPago(v); toast('No pude buscar el RUT ahora. Escribe los datos de la empresa a mano.'); } else toast('⚠️ ' + e.message); } },
+  async bolReintentar(el) { const v = D().visitas.find(x => x.id === el.dataset.v); if (v && !(await Boletas.emitir(v))) toast('⚠️ ' + (v.boleta?.error || 'No se pudo emitir')); },
+  bolFolioExt(el) { const v = D().visitas.find(x => x.id === el.dataset.v); if (!v?.boleta) return; const n = Math.round(+el.value); v.boleta.folio = n > 0 ? n : null; changed(); verBoleta(v); },
+  async bolPdf(el) { const v = D().visitas.find(x => x.id === el.dataset.v), b = v?.boleta; if (!b?.token) return;
+    const nombre = `${b.tipo === 33 ? 'factura' : 'boleta'}-${b.folio}.pdf`, enMem = Boletas.pdfs.get(v.id);
+    if (enMem) return Boletas.descargar(nombre, enMem);
+    try { const r = await Boletas.fn('pdf', { token: b.token }); Boletas.pdfs.set(v.id, r.pdf); Boletas.descargar(nombre, r.pdf); }
+    catch (e) { toast('El PDF no está disponible en este momento' + (b.correo ? `; el cliente lo recibió en ${b.correo}` : '') + '. Prueba más tarde.'); } },
   bolCerrar() { $('#boleta-ov').hidden = true; },
   bolEnviar(el) { const d = D(), v = d.visitas.find(x => x.id === el.dataset.v); if (!v?.boleta) return; const dest = $('#bol-dest').value.trim(), txt = textoBoleta(d, v);
     if (!dest) { toast('Escribe un correo o un WhatsApp'); return; }
-    if (dest.includes('@')) location.href = `mailto:${encodeURIComponent(dest)}?subject=${encodeURIComponent('Tu boleta N° ' + v.boleta.folio)}&body=${encodeURIComponent(txt)}`;
+    if (dest.includes('@')) location.href = `mailto:${encodeURIComponent(dest)}?subject=${encodeURIComponent('Tu ' + (NOM_DOC[v.boleta.tipo] || 'boleta').toLowerCase() + (v.boleta.folio ? ' N° ' + v.boleta.folio : ''))}&body=${encodeURIComponent(txt)}`;
     else { const n = dest.replace(/\D/g, ''); window.open(`https://wa.me/${n.length === 8 ? '569' + n : n.length === 9 ? '56' + n : n}?text=${encodeURIComponent(txt)}`, '_blank'); }
     v.boleta.enviada = dest; changed(); toast('Boleta lista para enviar'); },
   liberar() { const v = ACT.get(SEL); if (v) { A.liberar(v, Clock.now()); changed(); renderDrawer(true); } },
