@@ -611,7 +611,8 @@ const NOM_PROV_BOLETA = k => ({ openfactura: 'OpenFactura', otro: 'tu proveedor'
 // Conector de boletas: habla con la función segura "aforia-boletas". Nunca guarda la clave del proveedor en la app.
 const Boletas = {
   async fn(accion, extra = {}) {
-    const falla = (m, reintentar) => Object.assign(new Error(m), { reintentar });
+    // incierto: la solicitud pudo llegar al proveedor sin que volviera la respuesta (el documento pudo quedar emitido).
+    const falla = (m, reintentar, incierto = false) => Object.assign(new Error(m), { reintentar, incierto });
     if (!NUBE || !Nube.sb) throw falla('La boleta conectada necesita iniciar sesión.', false);
     if (navigator.onLine === false) throw falla('Sin conexión a internet; se reintentará', true);
     const { data, error } = await Nube.sb.functions.invoke('aforia-boletas', { body: { accion, local_id: Nube.local.id, ...extra } });
@@ -619,8 +620,8 @@ const Boletas = {
       let b = {}; try { b = await error.context.json(); } catch {}
       const st = error.context?.status;
       if (st === 404 && !b.error) throw falla('Falta instalar la función "aforia-boletas" en Supabase; se reintentará', true);
-      if (!b.error) throw falla('Sin conexión con el servidor; se reintentará', true);
-      throw falla(b.error, b.reintentar === true);
+      if (!b.error) throw falla('Sin conexión con el servidor; se reintentará', true, true);
+      throw falla(b.error, b.reintentar === true, b.incierto === true);
     }
     return data;
   },
@@ -635,16 +636,22 @@ const Boletas = {
     Boletas.enCurso.add(clave); Boletas.repintar(id);
     let ok = false;
     try {
-      const r = await Boletas.fn('emitir', { doc: Boletas.doc(b0), llave: `${id}-${b0.tipo}` });
-      const b = buscar()[campo]; Object.assign(b, { folio: r.folio, token: r.token, prueba: !!r.prueba, estado: 'emitida' }); delete b.error; delete b.reintentar;
+      // OpenFactura recuerda la llave de reintento 24 horas. Si un envío anterior quedó en duda y ya pasaron ~20 h,
+      // la función busca primero un documento igual ya emitido (excluyendo los folios de otras ventas) antes de emitir.
+      const verificar = b0.incierto && Clock.now() - b0.incierto > 20 * 3600e3 ? { excluir: Boletas.foliosIguales(b0, id) } : undefined;
+      const r = await Boletas.fn('emitir', { doc: Boletas.doc(b0), llave: `${id}-${b0.tipo}`, ...(verificar ? { verificar } : {}) });
+      const b = buscar()[campo]; Object.assign(b, { folio: r.folio, token: r.token, prueba: !!r.prueba, estado: 'emitida', ...(r.recuperado ? { recuperado: true } : {}) }); delete b.error; delete b.reintentar; delete b.incierto;
       if (r.pdf) Boletas.pdfs.set(clave, r.pdf); ok = true;
     } catch (e) {
-      const b = buscar()[campo]; if (b) Object.assign(b, { estado: 'pendiente', error: e.message, reintentar: e.reintentar !== false, intentos: (b.intentos || 0) + 1 });
+      const b = buscar()[campo]; if (b) { Object.assign(b, { estado: 'pendiente', error: e.message, reintentar: e.reintentar !== false, intentos: (b.intentos || 0) + 1 }); if (e.incierto && !b.incierto) b.incierto = Clock.now(); }
       if (!silencio) toast(campo === 'nota' ? `⏳ La nota de crédito quedó pendiente: ${e.message}` : `⏳ La boleta quedó pendiente: ${e.message}${e.reintentar !== false ? '' : '. Revísala en Caja'}. El pago ya está registrado.`);
     } finally { Boletas.enCurso.delete(clave); }
     changed(); Boletas.repintar(id); return ok;
   },
   pend: x => x?.modo === 'proveedor' && x.estado !== 'emitida',
+  // Folios ya asociados a otras ventas con el mismo tipo, fecha y total: la búsqueda no debe tomarlos.
+  foliosIguales(b, id) { const f = fechaDe(b.ts);
+    return D().visitas.flatMap(v => ['boleta', 'nota'].map(c => [v, v[c]])).filter(([v, x]) => x?.folio && x.modo === 'proveedor' && !(v.id === id && x === b) && x.tipo === b.tipo && x.total === b.total && fechaDe(x.ts) === f).map(([, x]) => x.folio); },
   // Documentos por emitir: [{ v, campo, doc }]. Una visita puede tener la boleta y su nota de crédito.
   pendientes: d => (d.visitas || []).flatMap(v => ['boleta', 'nota'].filter(c => Boletas.pend(v[c])).map(campo => ({ v, campo, doc: v[campo] }))),
   // Reintenta las pendientes una por una (OpenFactura acepta 3 consultas por segundo).

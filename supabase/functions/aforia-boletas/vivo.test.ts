@@ -6,7 +6,8 @@ import { manejar, type Sec } from './nucleo.ts';
 const CLAVE = '928e15a2d14d4a6292345f04960f4bd3';
 const vivo = Deno.env.get('LIVE') === '1';
 const hoy = new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Santiago' });
-const DOC = { tipo: 39 as const, fecha: hoy, items: [{ nom: 'Pisco sour', q: 2, pre: 5900, monto: 11800 }, { nom: 'Ceviche', q: 1, pre: 12000, monto: 12000 }], neto: 20000, iva: 3800, total: 23800 };
+const unico = crypto.randomUUID().slice(0, 8);
+const DOC = { tipo: 39 as const, fecha: hoy, items: [{ nom: 'Pisco sour ' + unico, q: 2, pre: 5900, monto: 11800 }, { nom: 'Ceviche', q: 1, pre: 12000, monto: 12000 }], neto: 20000, iva: 3800, total: 23800 };
 
 // OpenFactura permite 3 consultas por segundo: la prueba espera entre llamadas.
 const pausa = () => new Promise((r) => setTimeout(r, 1200));
@@ -22,6 +23,9 @@ Deno.test({ name: 'OpenFactura en vivo: conectar, boleta, factura, nota de créd
   assertEquals(b.status, 200, JSON.stringify(b.body)); assert(b.body.folio > 0); assertEquals(b.body.prueba, true); assert(String(b.body.pdf).startsWith('JVBER'));
   const rep = await manejar('emitir', { doc: DOC, llave: llave + '-39' }, ctx);
   assertEquals(rep.status, 200, JSON.stringify(rep.body)); assertEquals(rep.body.folio, b.body.folio);
+  // Pasadas 24 horas la llave ya no sirve: la búsqueda encuentra la misma boleta y no emite otra.
+  const ver = await manejar('emitir', { doc: DOC, llave: crypto.randomUUID(), verificar: { excluir: [] } }, ctx);
+  assertEquals(ver.status, 200, JSON.stringify(ver.body)); assertEquals(ver.body.folio, b.body.folio); assertEquals(ver.body.recuperado, true);
   const rec = await manejar('contribuyente', { rut: '76430498-5' }, ctx);
   assertEquals(rec.status, 200, JSON.stringify(rec.body)); assert(rec.body.razon);
   const f = await manejar('emitir', { doc: { ...DOC, tipo: 33, receptor: rec.body }, llave: llave + '-33' }, ctx);

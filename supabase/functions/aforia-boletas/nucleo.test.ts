@@ -1,5 +1,7 @@
 import { assertEquals, assert, assertMatch } from 'jsr:@std/assert@1';
 import { manejar, type Sec } from './nucleo.ts';
+import { config } from './openfactura.ts';
+config.pausaMs = 0;
 
 const PROD = 'https://api.haulmer.com', DEV = 'https://dev-api.haulmer.com';
 const ORG = { rut: '76795561-8', razonSocial: 'HAULMER CHILE SPA', direccion: 'A PRAT 545 DP 2', cdgSIISucur: '81303347', comuna: 'Curicó',
@@ -117,4 +119,51 @@ Deno.test('contribuyente normaliza la respuesta', async () => {
   const { f } = falso([['GET', /\/v2\/dte\/taxpayer\/76430498-5$/, () => [200, { rut: '76430498-5', razonSocial: 'HOSTY SPA', direccion: 'ARTURO PRAT 527', comuna: 'Curicó', actividades: [{ giro: 'INFORMATICA', actividadPrincipal: true }] }]]]);
   const r = await manejar('contribuyente', { rut: '76430498-5' }, ctx('cajero', f, SEC).c);
   assertEquals(r.body, { rut: '76430498-5', razon: 'HOSTY SPA', giro: 'INFORMATICA', dir: 'ARTURO PRAT 527', comuna: 'Curicó' });
+});
+
+const DET = (doc: typeof DOC) => ({ json: { Detalle: doc.items.map((i, n) => ({ NroLinDet: String(n + 1), NmbItem: i.nom, QtyItem: String(i.q), PrcItem: String(i.pre), MontoItem: String(i.monto) })), Encabezado: { IdDoc: { Folio: '0' } } } });
+
+Deno.test('pasadas 24 horas, busca la boleta ya emitida antes de emitir otra', async () => {
+  const { f, llamadas } = falso([
+    ['POST', /\/v2\/dte\/document\/issued$/, (b) => [200, { current_page: 1, last_page: 1, total: 3, data: [
+      { Folio: 10, MntTotal: 23800, TipoDTE: 39, token: 'tA' }, { Folio: 11, MntTotal: 23800, TipoDTE: 39, Token: 'tB' }, { Folio: 12, MntTotal: 999, TipoDTE: 39, token: 'tC' }] }]],
+    ['GET', /\/document\/tB\/json$/, () => [200, DET(DOC)]],
+    ['POST', /\/v2\/dte\/document$/, () => [200, { TOKEN: 'nuevo', FOLIO: 99 }]]]);
+  const r = await manejar('emitir', { doc: DOC, llave: 'v1-39', verificar: { excluir: [10] } }, ctx('cajero', f, SEC).c);
+  assertEquals(r.status, 200); assertEquals(r.body, { folio: 11, token: 'tB', prueba: true, recuperado: true });
+  const busq = llamadas.find((l) => l.url.endsWith('/issued'))!;
+  assertEquals(busq.body, { Page: '1', TipoDTE: { eq: '39' }, FchEmis: { eq: '2026-12-24' } });
+  assert(!llamadas.some((l) => l.metodo === 'POST' && l.url.endsWith('/v2/dte/document')), 'no emite otra');
+});
+
+Deno.test('si no encuentra un documento igual, emite uno nuevo', async () => {
+  const otro = { ...DOC, items: [{ nom: 'Otro plato', q: 1, pre: 23800, monto: 23800 }] };
+  const { f, llamadas } = falso([
+    ['POST', /\/issued$/, () => [200, { current_page: 1, last_page: 1, data: [{ Folio: 11, MntTotal: 23800, token: 'tB' }] }]],
+    ['GET', /\/document\/tB\/json$/, () => [200, DET(otro)]],
+    ['POST', /\/v2\/dte\/document$/, () => [200, { TOKEN: 'nuevo', FOLIO: 99 }]]]);
+  const r = await manejar('emitir', { doc: DOC, llave: 'v1-39', verificar: { excluir: [] } }, ctx('cajero', f, SEC).c);
+  assertEquals(r.body.folio, 99); assert(llamadas.some((l) => l.metodo === 'POST' && l.url.endsWith('/v2/dte/document')));
+});
+
+Deno.test('la búsqueda de facturas filtra por el RUT del cliente y recorre las páginas', async () => {
+  const rec = { rut: '76430498-5', razon: 'HOSTY SPA', giro: 'X', dir: 'Y', comuna: 'Z' }, fac = { ...DOC, tipo: 33 as const, receptor: rec };
+  const { f, llamadas } = falso([
+    ['POST', /\/issued$/, (b) => b.Page === '1' ? [200, { current_page: 1, last_page: 2, data: [] }] : [200, { current_page: 2, last_page: 2, data: [{ Folio: 7, MntTotal: 23800, token: 'tF' }] }]],
+    ['GET', /\/document\/tF\/json$/, () => [200, DET(fac)]]]);
+  const r = await manejar('emitir', { doc: fac, llave: 'v1-33', verificar: { excluir: [] } }, ctx('cajero', f, SEC).c);
+  assertEquals(r.body.folio, 7);
+  const bs = llamadas.filter((l) => l.url.endsWith('/issued'));
+  assertEquals(bs.length, 2); assertEquals(bs[0].body.RUTRecep, { eq: 76430498 }); assertEquals(bs[1].body.Page, '2');
+});
+
+Deno.test('los errores dicen si el documento pudo quedar emitido', async () => {
+  const lleno = falso([['POST', /document$/, () => [429, { statusCode: 429 }]]]);
+  const r1 = await manejar('emitir', { doc: DOC, llave: 'a' }, ctx('cajero', lleno.f, SEC).c);
+  assertEquals([r1.body.reintentar, r1.body.incierto], [true, false]);
+  const caido = falso([['POST', /document$/, () => [503, {}]]]);
+  const r2 = await manejar('emitir', { doc: DOC, llave: 'a' }, ctx('cajero', caido.f, SEC).c);
+  assertEquals([r2.body.reintentar, r2.body.incierto], [true, true]);
+  const mal = falso([['POST', /document$/, () => [400, { error: { code: 'OF-10', details: [] } }]]]);
+  assertEquals((await manejar('emitir', { doc: DOC, llave: 'a' }, ctx('cajero', mal.f, SEC).c)).body.incierto, false);
 });

@@ -37,6 +37,10 @@ export async function manejar(accion: string, p: any, ctx: Ctx): Promise<Res> {
       if (![39, 33, 61].includes(doc?.tipo)) return no(400, 'Tipo de documento no válido');
       if (doc.tipo === 61 && !ROLES_ADMIN.includes(ctx.rol)) return no(403, 'Solo el dueño o un administrador puede anular');
       if (!p.llave) return no(400, 'Falta la llave de reintento');
+      if (p.verificar) {
+        const ya = await con.buscar(ctx.fetch, sec, doc, p.verificar.excluir ?? []);
+        if (ya) return ok({ ...ya, recuperado: true });
+      }
       return ok(await con.emitir(ctx.fetch, sec, doc, String(p.llave)));
     }
     if (accion === 'pdf') return ok({ pdf: await con.pdf(ctx.fetch, sec, String(p.token)) });
@@ -44,7 +48,7 @@ export async function manejar(accion: string, p: any, ctx: Ctx): Promise<Res> {
     if (accion === 'estado') return ok({ conectado: true, proveedor: sec.proveedor, ambiente: sec.ambiente, emisor: sec.emisor });
     return no(400, 'Acción desconocida');
   } catch (e) {
-    if (e instanceof ErrorProveedor) return no(e.reintentar ? 502 : 400, e.message, { reintentar: e.reintentar });
+    if (e instanceof ErrorProveedor) return no(e.reintentar ? 502 : 400, e.message, { reintentar: e.reintentar, incierto: e.incierto });
     throw e;
   }
 }
