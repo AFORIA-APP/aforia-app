@@ -146,3 +146,18 @@ test('con la mesa cerrada no deja pedir', async () => {
     assert.deepEqual(errores, []);
   } finally { await cerrar(); }
 });
+
+test('la barra "Ver pedido" nunca queda tapada por los botones de abajo (iPhone angosto)', async () => {
+  const { c, info, errores, cerrar } = await escenario();
+  try {
+    await c.setViewportSize({ width: 320, height: 640 });
+    // Simula la franja inferior del iPhone (safe-area), que agranda la barra de botones.
+    await c.addStyleTag({ content: '#m-acciones{padding-bottom:44px !important}' });
+    await entrar(c, info.codigo); await agregar(c, 0, 2);
+    const carro = await c.locator('#m-carro').boundingBox(), acc = await c.locator('#m-acciones').boundingBox();
+    assert.ok(carro && acc, 'ambas barras visibles');
+    assert.ok(carro.y + carro.height <= acc.y + 0.5, `Ver pedido termina en ${carro.y + carro.height}, los botones empiezan en ${acc.y}`);
+    assert.ok(acc.y + acc.height <= 640.5, 'los botones caben en la pantalla');
+    assert.deepEqual(errores, []);
+  } finally { await cerrar(); }
+});
