@@ -8,6 +8,7 @@ test('caja: abrir, cobro dividido con vuelto, retiro y cierre con diferencia', a
   try {
     await p.click('[data-s="piso21"]'); await p.waitForTimeout(3500);
     await p.click('[data-v="caja"]'); await p.fill('#cj-fondo', '20000'); await p.click('[data-act="cajaAbrir"]');
+    await p.waitForFunction(() => document.querySelector('#bd-caja')?.textContent === 'abierta', null, { timeout: 5000 }).catch(() => {});
     assert.equal(await p.locator('#bd-caja').textContent(), 'abierta');
     await p.click('[data-v="sala"]');
     const id = await p.evaluate(() => SMR.S().sedes.piso21.mesas.find(m => m.forma !== 'barra' && m.cap >= 4).id);

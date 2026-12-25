@@ -35,6 +35,10 @@ Exportación CSV (separador `;`, listo para Excel) de visitas, ítems, reservas 
 - **Analítica**: todos los indicadores por rango de fechas, incluido el costo y el margen de cada producto con receta.
 - **Configuración**: carta (precio y tiempo de preparación), meseros, horario, umbrales, respaldo y restauración en JSON, y datos de demostración.
 
+## Demo en vivo
+
+`demo/` arma una página para mostrar Aforia a un local: el panel del garzón y el celular del cliente conectados, con datos de ejemplo y sin tocar la base real. Ver `demo/LEEME.md`.
+
 ## Simulación y datos demo
 
 - **▶ Simular servicio** genera clientes, reservas, pedidos y pagos en vivo, con el reloj acelerado (x10 a x120). **⏭ Próximo servicio** adelanta el reloj al siguiente almuerzo o cena.
