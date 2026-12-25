@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Aforia demo en vivo</title>
+<meta name="claude:search" content="Demo interactiva de Aforia, un sistema para restaurantes y bares: a un lado el panel del garzón con la sala en 3D y al otro el celular del cliente que pide con el QR de su mesa. Se pide desde el celular, se confirma en el panel y el pedido pasa a cocina. Tema oscuro con acento violeta; parecido a un POS o sistema de comandas con pedido por QR.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0b1020;--card:#151c33;--ink:#f1f5f9;--ink2:#a5b0c8;--line:#26304d;--acc:#8b5cf6;--dot:#ec4899}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Plus Jakarta Sans",system-ui,-apple-system,sans-serif;display:flex;flex-direction:column;overflow:hidden}
+header{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;padding:12px 18px;border-bottom:1px solid var(--line)}
+.logo{font-weight:800;font-size:24px;letter-spacing:-.02em}.logo i{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--dot);margin-left:2px}
+.logo small{font-weight:600;font-size:14px;color:var(--ink2);margin-left:10px}
+header p{margin:0;color:var(--ink2);font-size:14px;flex:1 1 320px}
+button,select{font:inherit;font-size:15px;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:9px 14px;min-height:44px;cursor:pointer}
+button:focus-visible,select:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+main{flex:1;display:grid;grid-template-columns:minmax(0,1fr) 430px;min-height:0}
+#lado-panel{position:relative;border-right:1px solid var(--line);min-height:0}
+#panel{width:100%;height:100%;border:0;display:block;background:#fff}
+#lado-cel{display:flex;flex-direction:column;align-items:center;gap:12px;padding:14px;overflow:auto;background:radial-gradient(ellipse at top,#1e1b4b,var(--bg) 70%)}
+.ctl{display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:center;width:100%;max-width:390px}
+.ctl label{font-size:13px;color:var(--ink2)}
+#mesa{flex:1}
+.cod{width:100%;max-width:390px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 14px;font-size:14px;color:var(--ink2);text-align:center}
+.cod b{color:var(--ink);font-size:22px;letter-spacing:6px;margin-left:6px}
+.tel{width:390px;max-width:100%;flex:none;height:760px;max-height:calc(100vh - 220px);min-height:520px;border-radius:44px;background:#000;padding:10px;box-shadow:0 20px 60px #0009,0 0 0 2px #334155;position:relative}
+.tel:before{content:"";position:absolute;top:18px;left:50%;transform:translateX(-50%);width:90px;height:24px;background:#000;border-radius:14px;z-index:2}
+#cel{width:100%;height:100%;border:0;border-radius:34px;display:block;background:#0b1020}
+nav{display:none}
+#carga{position:fixed;inset:0;z-index:20;background:var(--bg);display:grid;place-items:center;text-align:center;padding:24px}
+#carga[hidden]{display:none}
+#carga h2{margin:0 0 6px;font-size:30px;line-height:1.1}#carga p{margin:0;color:var(--ink2)}
+.barra{width:min(320px,80vw);height:8px;border-radius:8px;background:var(--line);margin:18px auto 8px;overflow:hidden}.barra div{height:100%;width:0;background:var(--acc);transition:width .3s}
+.nota{font-size:13px;color:var(--ink2);text-align:center;max-width:390px;margin:0}
+.badge{display:inline-grid;place-items:center;min-width:22px;height:22px;border-radius:11px;background:var(--dot);color:#fff;font-size:12px;font-weight:800;margin-left:6px;padding:0 6px}
+.badge[hidden]{display:none}
+@media(max-width:1000px){
+  header p{display:none}
+  nav{display:flex;gap:6px;padding:8px 12px;border-bottom:1px solid var(--line)}
+  nav button{flex:1}nav button.on{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:700}
+  main{grid-template-columns:minmax(0,1fr)}
+  main[data-v=cel] #lado-panel,main[data-v=panel] #lado-cel{display:none}
+  #lado-panel{border:0}
+  #lado-cel{padding:10px}
+  .tel{height:auto;flex:1;max-height:none;min-height:480px;border-radius:0;padding:0;box-shadow:none;background:none}.tel:before{display:none}
+  #cel{border-radius:16px;border:1px solid var(--line)}
+}
+@media (prefers-reduced-motion:reduce){.barra div{transition:none}}
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">Aforia<i></i><small>Demo en vivo</small></div>
+  <p>Pide desde el celular con el código de la mesa y confírmalo en el panel del garzón. Funciona de verdad, con datos de ejemplo guardados solo en este navegador.</p>
+  <button id="reiniciar" type="button">Empezar de nuevo</button>
+</header>
+<nav aria-label="Pantallas">
+  <button type="button" data-v="cel" class="on">Celular del cliente</button>
+  <button type="button" data-v="panel">Panel del garzón<span class="badge" id="badge" hidden></span></button>
+</nav>
+<main data-v="cel">
+  <section id="lado-panel" aria-label="Panel del garzón"><iframe id="panel" title="Panel del garzón"></iframe></section>
+  <section id="lado-cel" aria-label="Celular del cliente">
+    <div class="ctl"><label for="mesa">Mesa del QR</label><select id="mesa"></select></div>
+    <div class="cod" id="cod">El garzón te dice el código de la mesa: <b id="codigo">····</b></div>
+    <div class="tel"><iframe id="cel" title="Celular del cliente"></iframe></div>
+    <p class="nota">Para sentar otra mesa, tócala en la sala 3D del panel. Datos de ejemplo.</p>
+  </section>
+</main>
+<div id="carga" role="status" aria-live="polite"><div><h2>Preparando el local de demostración</h2><p id="carga-txt">Abriendo el panel…</p><div class="barra"><div id="carga-bar"></div></div></div></div>
+<script>
+{
+  const $ = s => document.querySelector(s), dormir = ms => new Promise(r => setTimeout(r, ms));
+  const P = $('#panel'), C = $('#cel'), main = $('main');
+  const ls = (() => { try { localStorage.setItem('__t', 1); localStorage.removeItem('__t'); return localStorage; } catch { const m = new Map(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k) }; } })();
+  const doc = () => P.contentDocument, win = () => P.contentWindow;
+  const esperar = async (fn, ms = 20000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { try { const r = fn(); if (r) return r; } catch {} await dormir(120); } throw new Error('La demo tardó demasiado en cargar'); };
+  const q = s => doc().querySelector(s);
+  const click = async s => (await esperar(() => q(s))).click();
+  const llenar = async (s, v) => { const e = await esperar(() => q(s)); e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); };
+  const paso = (t, pct) => { $('#carga-txt').textContent = t; $('#carga-bar').style.width = pct + '%'; };
+  const D = () => { const S = win().SMR.S(); return S.sedes[S.sede]; };
+  const sincronizado = () => esperar(() => win().SMR?.Nube && !win().SMR.Nube.pendiente());
+  const nomMesa = m => m.nombre || (m.forma === 'barra' ? 'Barra ' : 'Mesa ') + m.nro;
+  const abiertas = () => { const d = D(); return d.visitas.filter(v => v.estado === 'activa' && !v.t.pago).map(v => ({ v, m: d.mesas.find(m => m.id === v.mesaId) })).filter(x => x.m).sort((a, b) => a.m.nro - b.m.nro); };
+
+  async function sentar(nombre, pax, nro) {
+    const d = D(), ocup = new Set(d.visitas.filter(v => !v.t.limpia).map(v => v.mesaId));
+    const m = d.mesas.find(x => x.forma !== 'barra' && x.cap >= pax && !ocup.has(x.id) && (nro == null || x.nro >= nro));
+    win().SMR.abrirMesa(m.id); await dormir(300);
+    await llenar('#dr-pax', String(pax)); await llenar('#dr-nombre', nombre); await click('[data-act="sentar"]'); await dormir(400);
+    await sincronizado();
+  }
+  async function preparar() {
+    paso('Creando el local…', 15);
+    await click('[data-act="authModo"][data-m="registro"]');
+    await llenar('input[name=email]', 'demo@aforia.cl'); await llenar('input[name=clave]', 'demo1234');
+    await click('[data-act="registro"]');
+    await llenar('input[name=negocio]', 'Restaurante Demo'); await llenar('input[name=local]', 'Cavancha');
+    await click('[data-act="crearNegocio"]');
+    paso('Armando la sala en 3D…', 40);
+    await click('[data-act="sede"]'); await click('[data-tpl="restaurante"]');
+    await esperar(() => win().SMR?.S()?.sede && D().mesas.length); await dormir(1500); await sincronizado();
+    paso('Sentando a las primeras mesas…', 70);
+    await sentar('Familia Rojas', 4); await sentar('Mesa de Camila', 2, 5);
+    win().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); doc().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    try { ls.setItem('DEMO_USER', sessionStorage.getItem('MOCK_USER')); } catch {}
+    ls.setItem('DEMO_LISTO', '1');
+  }
+  let actual = null;
+  function opciones() {
+    let xs = []; try { xs = abiertas(); } catch { return; }
+    const sel = $('#mesa'), clave = xs.map(x => x.v.id + x.v.codigo).join();
+    if (sel.dataset.k !== clave) {
+      sel.dataset.k = clave;
+      sel.innerHTML = xs.map(x => `<option value="${x.m.id}">${nomMesa(x.m).replace(/[<>&]/g, '')} · ${String(x.v.nombre || '').replace(/[<>&"]/g, '')}</option>`).join('') || '<option value="">Sienta una mesa en el panel</option>';
+      if (actual && xs.some(x => x.m.id === actual)) sel.value = actual; else if (xs[0]) { actual = xs[0].m.id; abrirCel(); }
+    }
+    const x = xs.find(x => x.m.id === actual); $('#codigo').textContent = x?.v.codigo || '····';
+    $('#cod').hidden = D().config.qrCodigo === false;
+    const n = (D().solicitudes || []).filter(s => s.estado === 'pendiente').length, b = $('#badge');
+    b.hidden = !n; b.textContent = n;
+  }
+  function abrirCel() { const l = win().SMR.Nube.local.id; C.src = `mesa.html?l=${encodeURIComponent(l)}&m=${encodeURIComponent(actual)}`; }
+  $('#mesa').addEventListener('change', e => { actual = e.target.value; if (actual) abrirCel(); opciones(); });
+  document.querySelectorAll('nav button').forEach(b => b.addEventListener('click', () => {
+    main.dataset.v = b.dataset.v; document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b));
+    if (b.dataset.v === 'panel') win().dispatchEvent(new Event('resize'));
+  }));
+  $('#reiniciar').addEventListener('click', () => {
+    for (const k of ['MOCK_DB', 'MOCK_DB_SOL', 'DEMO_USER', 'DEMO_LISTO', 'SMR_3D_V1']) ls.removeItem(k);
+    try { for (const k of Object.keys(localStorage)) if (k.startsWith('aforia.') || k.startsWith('SMR')) localStorage.removeItem(k); sessionStorage.clear(); } catch {}
+    location.reload();
+  });
+  (async () => {
+    try {
+      P.src = 'app.html'; await new Promise(r => P.addEventListener('load', r, { once: true }));
+      if (ls.getItem('DEMO_LISTO') !== '1') await preparar();
+      else { paso('Abriendo tu local de demostración…', 60); const b = await esperar(() => (win().SMR?.S()?.sede && 'ok') || q('[data-act="sede"]')); if (b !== 'ok') b.click(); }
+      await esperar(() => win().SMR?.S()?.sede && win().SMR.Nube?.local); paso('Listo', 100);
+      opciones(); setInterval(opciones, 1500);
+      await dormir(300); $('#carga').hidden = true;
+    } catch (e) { paso('No se pudo preparar la demo: ' + e.message + '. Toca "Empezar de nuevo".', 100); $('#carga').hidden = true; }
+  })();
+}
+</script>
+</body>
+</html>
