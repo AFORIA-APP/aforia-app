@@ -9,7 +9,7 @@
 :root{--bg:#f8fafc;--card:#fff;--ink:#0f172a;--ink2:#64748b;--line:#e2e8f0;--brand:#1d4ed8;--ok:#16a34a;--dng:#dc2626;--warn:#b45309}
 body.noche{--bg:#0b1020;--card:#151c33;--ink:#f1f5f9;--ink2:#94a3b8;--line:#26304d;--brand:#8b5cf6}
 *{box-sizing:border-box}
-body{margin:0;font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);padding-bottom:150px}
+body{margin:0;font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);padding-bottom:calc(170px + env(safe-area-inset-bottom))}
 header{padding:18px 16px 10px}header h1{margin:0;font-size:20px}header p{margin:2px 0 0;color:var(--ink2);font-size:13px}
 section{padding:0 16px}section[hidden],#m-carro[hidden],#m-acciones[hidden],#m-offline[hidden]{display:none}
 h2{font-size:17px;margin:8px 0}
@@ -25,8 +25,8 @@ input,textarea{font:inherit;width:100%;border:1px solid var(--line);border-radiu
 .prod{display:flex;justify-content:space-between;align-items:center;gap:10px;text-align:left;width:100%}
 .prod b{white-space:nowrap}.prod.agotado{opacity:.5}.prod i{font-style:normal;font-size:11px;font-weight:700;color:#fff;background:var(--dng);border-radius:6px;padding:1px 6px;margin-left:6px}
 .prod .q{background:var(--brand);color:#fff;border-radius:999px;font-size:12px;padding:1px 8px;margin-left:6px}
-#m-carro{position:fixed;left:12px;right:12px;bottom:76px}#m-carro .btn{width:100%;box-shadow:0 6px 20px #0003}
-#m-acciones{position:fixed;left:0;right:0;bottom:0;display:flex;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:var(--bg);border-top:1px solid var(--line)}
+#m-pie{position:fixed;left:0;right:0;bottom:0;z-index:4}#m-carro{padding:0 12px 10px}#m-carro .btn{width:100%;box-shadow:0 6px 20px #0003}
+#m-acciones{display:flex;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:var(--bg);border-top:1px solid var(--line)}
 #m-acciones .btn{flex:1;font-size:14px}
 .lin{border:1px solid var(--line);background:var(--card);border-radius:12px;padding:10px 12px;margin-bottom:8px}
 .lin .top{display:flex;justify-content:space-between;align-items:center;gap:8px}.lin .ctl{display:flex;gap:6px}.lin .ctl .btn{padding:4px 12px}
@@ -38,7 +38,7 @@ input,textarea{font:inherit;width:100%;border:1px solid var(--line);border-radiu
 .pista{color:var(--warn);font-size:13px;font-weight:600;margin-top:6px}
 .fila{display:flex;gap:8px;margin:12px 0}.fila .btn{flex:1}
 #m-offline{position:sticky;top:0;z-index:5;background:var(--dng);color:#fff;font-weight:700;text-align:center;padding:10px}
-#m-toast{position:fixed;left:50%;bottom:140px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 14px;border-radius:12px;font-weight:600;max-width:90%;opacity:0;transition:opacity .2s;pointer-events:none;text-align:center}
+#m-toast{position:fixed;left:50%;bottom:calc(160px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 14px;border-radius:12px;font-weight:600;max-width:90%;opacity:0;transition:opacity .2s;pointer-events:none;text-align:center}
 #m-toast.on{opacity:1}
 .aviso{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;text-align:center}
 </style>
@@ -76,8 +76,8 @@ input,textarea{font:inherit;width:100%;border:1px solid var(--line);border-radiu
   <div class="fila"><button class="btn" data-a="pedirmas">Pedir algo más</button><button class="btn" data-a="actualizar">Actualizar</button></div>
 </section>
 
-<div id="m-carro" hidden><button class="btn pri" data-a="revisar"></button></div>
-<div id="m-acciones" hidden><button class="btn" data-a="mozo">🙋 Llamar al garzón</button><button class="btn" data-a="cuenta">🧾 Pedir la cuenta</button></div>
+<div id="m-pie"><div id="m-carro" hidden><button class="btn pri" data-a="revisar"></button></div>
+<div id="m-acciones" hidden><button class="btn" data-a="mozo">🙋 Llamar al garzón</button><button class="btn" data-a="cuenta">🧾 Pedir la cuenta</button></div></div>
 <div id="m-toast" role="status" aria-live="polite"></div>
 
 <script src="config.js" onerror="void 0"></script>
