@@ -304,6 +304,16 @@ svg.chart .hit:hover{fill:#0f172a08}
   .kds{grid-template-columns:1fr}
   .g2{grid-template-columns:1fr}
   #ov-kpis{display:none}
+  #ov-zonas{max-width:calc(100% - 28px)}
+}
+@media (max-width:600px){
+  #ov-leyenda{display:none}
+  #top{height:auto;min-height:56px;flex-wrap:wrap;padding:8px 12px;gap:8px}
+  #fecha-hoy{display:none}
+
+  .ml{padding:3px 6px;gap:4px}.ml i{display:none}
+  #ov-tools{left:8px;right:8px;bottom:8px;justify-content:center;flex-wrap:wrap;gap:6px;padding:6px}
+  #ov-tools button{padding:6px 9px;font-size:12px}
 }
 </style>
 </head>
@@ -1066,6 +1076,7 @@ function init3D() {
   G.camera = new THREE.PerspectiveCamera(40, 1, 0.1, 400);
   G.controls = new OrbitControls(G.camera, r.domElement);
   Object.assign(G.controls, { enableDamping: true, dampingFactor: 0.08, maxPolarAngle: Math.PI * 0.47, minDistance: 5, maxDistance: 80, autoRotateSpeed: 0.6 });
+  G.controls.addEventListener('start', () => { G.movida = true; });
   G.hemi = new THREE.HemisphereLight('#ffffff', '#b4c0cc', 1.35); G.scene.add(G.hemi);
   G.calida = new THREE.PointLight('#ffb35c', 0, 40, 1.4); G.calida.position.set(0, 5, 0); G.scene.add(G.calida);
   const sun = new THREE.DirectionalLight('#fff6e8', 2.3); sun.position.set(10, 22, 12); sun.castShadow = true;
@@ -1097,6 +1108,8 @@ function init3D() {
 function resize3D() {
   const el = $('#scene'), w = el.clientWidth, h = el.clientHeight; if (!w || !h) return;
   G.renderer.setSize(w, h); G.labels.setSize(w, h); G.camera.aspect = w / h; G.camera.updateProjectionMatrix();
+  // Si la pantalla cambió de forma (girar el teléfono, mostrar el panel) y nadie movió la vista, se vuelve a encuadrar la sala.
+  if (G.aspEnc && !G.movida && Math.abs(w / h - G.aspEnc) / G.aspEnc > 0.15) encuadrar(G.camTipo);
 }
 const box = (w, h, d, mat, x = 0, y = 0, z = 0) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); m.castShadow = m.receiveShadow = true; return m; };
 const cyl = (rt, rb, h, mat, seg = 24) => { const m = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, seg), mat); m.castShadow = m.receiveShadow = true; return m; };
@@ -1197,8 +1210,13 @@ function construirMesa(m) {
 function encuadrar(tipo) {
   const z = zonaActual(); if (!z) return; const s = Math.max(z.ancho, z.fondo);
   G.controls.autoRotate = false; $('#cam-rot').classList.remove('on');
-  if (tipo === 'top') G.camera.position.set(0, s * 1.35, 0.51); else G.camera.position.set(s * 0.36, s * 0.8, s * 1.02);
+  // En pantallas angostas (teléfono vertical) la cámara se aleja para que entre todo el ancho de la sala.
+  const el = $('#scene'), asp = el?.clientWidth && el.clientHeight ? el.clientWidth / el.clientHeight : G.camera.aspect;
+  // En un teléfono vertical se mira la sala desde el costado: su lado largo queda a lo largo de la pantalla.
+  const vertical = asp < 0.85 && z.ancho > z.fondo, k = vertical ? clamp(0.78 / asp, 1, 2.8) : clamp(1.5 / asp, 1, 2.8);
+  if (tipo === 'top') G.camera.position.set(0, s * 1.35 * k, 0.51); else if (vertical) G.camera.position.set(s * 1.02 * k, s * 0.8 * k, s * 0.2 * k); else G.camera.position.set(s * 0.36 * k, s * 0.8 * k, s * 1.02 * k);
   G.controls.target.set(0, 0, 0.5); G.controls.update();
+  G.camTipo = tipo; G.aspEnc = asp; G.movida = false;
 }
 function actualizar3D() {
   const d = D(), now = Clock.now();

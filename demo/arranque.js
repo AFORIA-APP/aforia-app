@@ -19,6 +19,8 @@
   try { if (!sessionStorage.getItem('MOCK_USER') && localStorage.getItem('DEMO_USER')) sessionStorage.setItem('MOCK_USER', localStorage.getItem('DEMO_USER')); } catch {}
   // 3) La vista no permite ventanas de confirmación: en la demo se aceptan solas.
   window.confirm = () => true; window.alert = m => console.log('Aviso:', m); window.prompt = () => null;
-  // 4) Configuración de nube simulada.
+  // 4) La demo no trabaja sin conexión: no se instala el modo offline (su archivo no viene en la demo).
+  try { if (navigator.serviceWorker) Object.defineProperty(navigator.serviceWorker, 'register', { configurable: true, value: () => new Promise(() => {}) }); } catch {}
+  // 5) Configuración de nube simulada.
   window.SMR_CONFIG = { supabaseUrl: 'https://demo.aforia', supabaseKey: 'demo' };
 })();
