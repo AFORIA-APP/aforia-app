@@ -35,6 +35,10 @@ Exportación CSV (separador `;`, listo para Excel) de visitas, ítems, reservas 
 - **Analítica**: todos los indicadores por rango de fechas, incluido el costo y el margen de cada producto con receta.
 - **Configuración**: carta (precio y tiempo de preparación), meseros, horario, umbrales, respaldo y restauración en JSON, y datos de demostración.
 
+## Plantillas por tipo de negocio
+
+Al crear un local se elige cómo empezar: **restaurante**, **bar / pub**, **sky bar / terraza**, **cafetería** o **en blanco**. Cada plantilla trae su plano 3D, una carta genérica para editar, horarios, ambiente (día o noche) y tiempos de alerta propios (en una cafetería todo es más rápido). Ninguna trae nombres ni cartas de otro negocio.
+
 ## Demo en vivo
 
 `demo/` arma una página para mostrar Aforia a un local: el panel del garzón y el celular del cliente conectados, con datos de ejemplo y sin tocar la base real. Ver `demo/LEEME.md`.

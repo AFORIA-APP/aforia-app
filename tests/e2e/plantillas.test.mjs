@@ -23,10 +23,10 @@ async function localDe(plantilla) {
   })();
   const d = await app.page.evaluate(() => { const d = SMR.S().sedes[SMR.S().sede];
     return { zonas: d.zonas.map(z => z.nombre), mesas: d.mesas.length, barra: d.mesas.filter(m => m.forma === 'barra').length,
-      carta: d.carta.map(p => p.nom), cats: [...new Set(d.carta.map(p => p.cat))], estilo: d.config.estilo || 'dia', u: d.config.umbrales, staff: d.staff.map(s => s.nombre) }; });
+      carta: d.carta.map(p => p.nom), malos: d.carta.filter(p => Array.isArray(p) || typeof p.nom !== 'string' || !p.nom || typeof p.cat !== 'string' || !(p.pre > 0) || !p.id).length, cats: [...new Set(d.carta.map(p => p.cat))], estilo: d.config.estilo || 'dia', u: d.config.umbrales, staff: d.staff.map(s => s.nombre) }; });
   return { ...app, tipos, d };
 }
-const sinMarcaAjena = d => assert.doesNotMatch(JSON.stringify(d), /piso\s*21|\b21\b|bellavista|morrina/i, 'la plantilla no trae nombres de otro negocio');
+const sinMarcaAjena = d => (assert.equal(d.malos, 0, 'cada producto tiene id, nombre, categoría y precio'), assert.doesNotMatch(JSON.stringify(d), /piso\s*21|\b21\b|bellavista|morrina/i, 'la plantilla no trae nombres de otro negocio'));
 
 test('se ofrecen plantillas para restaurante, bar, sky bar, cafetería y en blanco', async () => {
   const { tipos, errores, cerrar } = await localDe('restaurante');
@@ -74,6 +74,26 @@ test('el historial de ejemplo usa la carta del tipo de local (cafetería)', asyn
     assert.equal(r.vacias, 0, 'ninguna visita queda sin pedidos');
     for (const c of ['Cafés', 'Pastelería', 'Sándwiches']) assert.ok(r.porCat[c] > 0, `se piden ${c}: ${JSON.stringify(r.porCat)}`);
     assert.ok(r.cafeEnBarra, 'los cafés salen por la barra');
+    assert.deepEqual(errores, []);
+  } finally { await cerrar(); }
+});
+
+test('el garzón toma pedidos y edita la carta con las categorías propias del local', async () => {
+  const { page: p, errores, cerrar } = await localDe('cafeteria');
+  try {
+    const id = await p.evaluate(() => SMR.S().sedes[SMR.S().sede].mesas.find(m => m.forma !== 'barra').id);
+    await p.evaluate(id => SMR.abrirMesa(id), id); await p.waitForTimeout(300);
+    await p.fill('#dr-nombre', 'Grupo'); await p.click('[data-act="sentar"]'); await p.waitForTimeout(400);
+    const chips = await p.$$eval('#cart-chips [data-c]', bs => bs.map(b => b.dataset.c));
+    for (const c of ['Cafés', 'Pastelería', 'Sándwiches', 'Bebidas']) assert.ok(chips.includes(c), `chip ${c}: ${chips}`);
+    assert.ok(!chips.includes('Fondos'), 'no muestra categorías que la carta no tiene');
+    assert.ok(await p.locator('#cart-prods .prod').count() > 0, 'se ven productos para pedir');
+    await p.click('#cart-chips [data-c="Pastelería"]'); await p.waitForTimeout(150);
+    assert.match(await p.locator('#cart-prods').innerText(), /Medialuna/);
+    await p.keyboard.press('Escape'); await p.click('[data-v="config"]'); await p.waitForTimeout(500);
+    const cat = await p.evaluate(() => { const d = SMR.S().sedes[SMR.S().sede], c = d.carta.find(x => x.nom === 'Capuchino');
+      const el = document.querySelector(`[data-chg="cartaProp"][data-id="${c.id}"][data-k="cat"]`); return el?.value; });
+    assert.equal(cat, 'Cafés', 'el editor muestra la categoría real del producto');
     assert.deepEqual(errores, []);
   } finally { await cerrar(); }
 });

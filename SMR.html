@@ -461,6 +461,8 @@ const Clock = {
 const KEY = 'SMR_3D_V1';
 const SEDES = { vistamare: { nombre: 'Vista Mare', tema: 't-vistamare' }, bellavista: { nombre: 'Bellavista', tema: 't-bellavista', noche: true }, piso21: { nombre: 'Bar Piso 21', tema: 't-piso21', noche: true } };
 const CATS = ['Bebidas', 'Entradas', 'Fondos', 'Postres'];
+/* Categorías de la carta del local, en el orden en que aparecen (cada negocio tiene las suyas) */
+const catsDe = (carta, todas = false) => [...new Set(carta.filter(p => todas || p.activo !== false).map(p => p.cat).filter(Boolean))];
 const CANALES = ['Web', 'Teléfono', 'WhatsApp', 'App', 'Presencial'];
 const METODOS = ['Débito', 'Crédito', 'Efectivo', 'Transferencia'];
 const ORIGEN = { reserva: 'Reserva', espera: 'Lista de espera', directo: 'Walk-in directo' };
@@ -1518,7 +1520,7 @@ function renderEdit() {
 
 /* ---------------- DRAWER DE MESA ---------------- */
 function abrirMesa(id) {
-  SEL = id; if (CART.mesa !== id) { const c = D().carta, hay = k => c.some(p => p.cat === k && p.activo !== false); CART = { mesa: id, items: {}, notas: {}, cat: CATS.find(hay) || 'Bebidas', q: '' }; }
+  SEL = id; if (CART.mesa !== id) { CART = { mesa: id, items: {}, notas: {}, cat: catsDe(D().carta)[0] || 'Bebidas', q: '' }; }
   $('#drawer').classList.add('open'); DR_SIG = ''; renderDrawer(true); G.lastVer = -1;
 }
 function cerrarDrawer() { if (!SEL) return; SEL = null; $('#drawer').classList.remove('open'); G.lastVer = -1; }
@@ -1647,7 +1649,7 @@ function renderCart() {
 }
 function renderCartParts() {
   const d = D(), q = CART.q.trim().toLowerCase();
-  $('#cart-chips').innerHTML = CATS.map(x => `<button class="chip ${x === CART.cat && !q ? 'on' : ''}" data-act="cartCat" data-c="${x}">${x}</button>`).join('');
+  $('#cart-chips').innerHTML = catsDe(d.carta).map(x => `<button class="chip ${x === CART.cat && !q ? 'on' : ''}" data-act="cartCat" data-c="${x}">${x}</button>`).join('');
   const ps = d.carta.filter(p => p.activo !== false && (q ? p.nom.toLowerCase().includes(q) : p.cat === CART.cat));
   const stock = stockMap(invD(d));
   $('#cart-prods').innerHTML = ps.map(p => { const ag = faltantes(d, p, (CART.items[p.id] || 0) + 1, stock).length > 0;
@@ -2177,9 +2179,10 @@ function renderConfig() {
   const bytes = (localStorage.getItem(KEY) || '').length;
   $('#v-config').innerHTML = `<div class="grid g2">
     <div class="card span2"><h3>Carta</h3><p class="sub">“Prepara” define si el pedido va a la pantalla de cocina o de barra. El tiempo de preparación se usa para las alertas.</p>
+      <datalist id="cats-carta">${[...new Set([...catsDe(d.carta, true), ...CATS])].map(c => `<option value="${esc(c)}">`).join('')}</datalist>
       <table class="t"><thead><tr><th>Producto</th><th>Categoría</th><th>Prepara</th><th class="n">Precio</th><th class="n">Prep. (min)</th><th>Activo</th><th>Receta</th><th></th></tr></thead><tbody>
       ${d.carta.map(p => `<tr><td><input class="in" style="width:100%" value="${esc(p.nom)}" data-chg="cartaProp" data-id="${p.id}" data-k="nom"></td>
-        <td><select class="in" data-chg="cartaProp" data-id="${p.id}" data-k="cat">${CATS.map(c => `<option ${c === p.cat ? 'selected' : ''}>${c}</option>`).join('')}</select></td>
+        <td><input class="in" list="cats-carta" style="width:140px" value="${esc(p.cat)}" data-chg="cartaProp" data-id="${p.id}" data-k="cat" aria-label="Categoría"></td>
         <td><select class="in" data-chg="cartaProp" data-id="${p.id}" data-k="est">${Object.entries(ESTACIONES).map(([k, l]) => `<option value="${k}" ${k === estProd(p) ? 'selected' : ''}>${l}</option>`).join('')}</select></td>
         <td class="n"><input class="in" type="number" style="width:110px" value="${p.pre}" data-chg="cartaProp" data-id="${p.id}" data-k="pre"></td>
         <td class="n"><input class="in" type="number" style="width:80px" value="${p.prep}" data-chg="cartaProp" data-id="${p.id}" data-k="prep"></td>
@@ -2591,7 +2594,7 @@ const UI = {
   anRefrescar() { renderAnalitica(); },
   exportar(el) { exportar(el.dataset.t); },
   // config
-  cartaProp(el) { const p = D().carta.find(x => x.id === el.dataset.id); if (!p) return; const k = el.dataset.k; p[k] = k === 'activo' ? el.checked : (k === 'pre' || k === 'prep') ? Math.max(0, +el.value) : el.value; changed(); },
+  cartaProp(el) { const p = D().carta.find(x => x.id === el.dataset.id); if (!p) return; const k = el.dataset.k; if (k === 'cat' && !el.value.trim()) { el.value = p.cat; return; } p[k] = k === 'cat' ? el.value.trim() : k === 'activo' ? el.checked : (k === 'pre' || k === 'prep') ? Math.max(0, +el.value) : el.value; changed(); },
   cartaAdd() { D().carta.push(prod('Nuevo producto', 'Fondos', 10000, 12)); changed(); renderConfig(); },
   cartaDel(el) { const d = D(); if (!confirm('¿Eliminar el producto? El historial de ventas lo conserva.')) return; d.carta = d.carta.filter(p => p.id !== el.dataset.id); changed(); renderConfig(); },
   staffProp(el) { const s = staffById(D(), el.dataset.id); if (s) { s.nombre = el.value; changed(); } },
@@ -2684,7 +2687,7 @@ function plantillaMirador() {
     ['Empanaditas de queso (6)', 'Para compartir', 8900, 10], ['Papas rústicas', 'Para compartir', 7900, 9],
     ['Risotto de camarones', 'Platos', 18900, 20], ['Lomo saltado', 'Platos', 19900, 15], ['Salmón grillado', 'Platos', 18500, 16], ['Bowl vegetariano', 'Platos', 14900, 12],
     ['Cheesecake de maracuyá', 'Postres', 5900, 3], ['Volcán de chocolate', 'Postres', 6500, 9],
-  ];
+  ].map(p => Array.isArray(p) ? prod(...p) : p);
   t.staff = ['Mesero 1', 'Mesero 2', 'Bartender'].map(nombre => ({ id: uid(), nombre }));
   return t;
 }
