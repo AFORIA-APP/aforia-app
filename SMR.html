@@ -471,6 +471,8 @@ const prod = (nom, cat, pre, prep) => ({ id: uid(), nom, cat, pre, prep, activo:
 /* estación que prepara cada producto: bebidas a la barra, el resto a cocina */
 const ESTACIONES = { cocina: 'Cocina', barra: 'Barra' };
 const estProd = p => p.est || (p.cat === 'Bebidas' ? 'barra' : 'cocina');
+/* Para simular pedidos con cualquier carta: qué papel cumple cada producto en la comida */
+const grupoProd = p => /postre|pastel|dulce|helad/i.test(p.cat) ? 'postre' : /entrada|picar|compartir|picoteo/i.test(p.cat) ? 'entrada' : estProd(p) === 'barra' ? 'beber' : 'fondo';
 const estPed = p => p.est || (p.items.every(i => (i.est || (i.cat === 'Bebidas' ? 'barra' : 'cocina')) === 'barra') ? 'barra' : 'cocina');
 /* nombre visible de una mesa o de un puesto de barra */
 const esBarra = m => m?.forma === 'barra';
@@ -524,6 +526,20 @@ function seed() {
 }
 function sedePiso21() {
   const t = plantillaMirador();
+  t.zonas[0].nombre = 'Salón Piso 21'; t.zonas[1].nombre = 'Terraza Mirador';
+  t.carta = [
+    // Clásicas del 21 (2 personas)
+    ['Mix 21', 'Entradas', 27900, 14], ['Chorrillana', 'Entradas', 17900, 14], ['Canasta empanadas de queso (4)', 'Entradas', 14000, 10],
+    ['Canasta empanadas de atún (4)', 'Entradas', 16000, 10], ['Papas cheddar', 'Entradas', 13900, 9],
+    // Tablas para compartir (2 personas)
+    ['Tabla Bellavista', 'Fondos', 37900, 20], ['Tabla Morrina', 'Fondos', 28900, 16], ['Crudo 21', 'Fondos', 19900, 10],
+    ['Pulpo parrillero', 'Fondos', 28900, 18], ['Meat Lovers', 'Fondos', 37900, 20],
+    // Platos calientes
+    ['Risotto de ají amarillo y lomo saltado', 'Fondos', 20900, 20], ['Risotto de camarones', 'Fondos', 18900, 20], ['Risotto de champiñón (vegetariano)', 'Fondos', 17900, 18],
+    ['Risotto al pesto y filete a la bordelesa', 'Fondos', 20900, 22], ['Rice thai de ave', 'Fondos', 17900, 14], ['Rice thai de res', 'Fondos', 18900, 14],
+    ['Rice thai de camarón', 'Fondos', 18900, 14], ['Pad thai de camarón', 'Fondos', 18900, 14], ['Pad thai de verduras', 'Fondos', 15900, 12], ['Lomo saltado', 'Fondos', 19900, 15],
+  ].map(a => prod(...a));
+
   // tragos y postres de ejemplo solo para la demostración (la carta real no los trae)
   t.carta.push(...[['Pisco sour', 'Bebidas', 5900, 3], ['Mojito', 'Bebidas', 6500, 4], ['Gin tonic', 'Bebidas', 7500, 3], ['Aperol spritz', 'Bebidas', 7900, 3],
     ['Schop', 'Bebidas', 4500, 1], ['Copa de vino', 'Bebidas', 5500, 1], ['Bebida / agua', 'Bebidas', 2500, 1],
@@ -901,20 +917,20 @@ class Motor {
   }
   items(v, ronda) {
     const d = this.d, out = new Map();
-    const add = cat => { const ps = d.carta.filter(p => p.cat === cat && p.activo !== false); if (!ps.length) return; const p = pick(ps, ps.map(pesoProd)); const it = out.get(p.id) || { pid: p.id, nom: p.nom, cat: p.cat, pre: p.pre, prep: p.prep, q: 0 }; it.q++; out.set(p.id, it); };
+    const add = g => { const ps = d.carta.filter(p => grupoProd(p) === g && p.activo !== false); if (!ps.length) return; const p = pick(ps, ps.map(pesoProd)); const it = out.get(p.id) || { pid: p.id, nom: p.nom, cat: p.cat, pre: p.pre, prep: p.prep, q: 0, ...(p.est ? { est: p.est } : {}) }; it.q++; out.set(p.id, it); };
     for (let i = 0; i < v.pax; i++) {
-      if (ronda === 1) { if (Math.random() < .9) add('Bebidas'); if (Math.random() < .88) add('Fondos'); }
-      else { if (Math.random() < .5) add('Postres'); if (Math.random() < .35) add('Bebidas'); }
+      if (ronda === 1) { if (Math.random() < .9) add('beber'); if (Math.random() < .88) add('fondo'); }
+      else { if (Math.random() < .5) add('postre'); if (Math.random() < .35) add('beber'); }
     }
-    if (ronda === 1) { const ent = rint(0, Math.ceil(v.pax / 2)); for (let i = 0; i < ent; i++) add('Entradas'); }
-    if (!out.size) add(ronda === 1 ? 'Fondos' : 'Postres');
+    if (ronda === 1) { const ent = rint(0, Math.ceil(v.pax / 2)); for (let i = 0; i < ent; i++) add('entrada'); }
+    for (const g of ronda === 1 ? ['fondo', 'entrada', 'beber'] : ['postre', 'beber']) if (!out.size) add(g);
     return [...out.values()];
   }
   pedir(v, ronda, now) {
     const items = this.items(v, ronda); let carga = 0;
     for (const x of this.act.values()) for (const p of x.pedidos) if (!p.listo) carga++;
     for (const est of Object.keys(ESTACIONES)) {
-      const its = items.filter(i => (i.cat === 'Bebidas' ? 'barra' : 'cocina') === est); if (!its.length) continue;
+      const its = items.filter(i => estProd(i) === est); if (!its.length) continue;
       const prep = Math.max(...its.map(i => i.prep || 8));
       const p = A.pedido(v, its, now); p.est = est;
       p._eta = now + Math.max(1, prep * rnd(.8, 1.4) * (1 + 0.035 * carga)) * MIN; p._ent = rint(1, 4) * MIN;
@@ -2615,11 +2631,16 @@ function cargarScript(src) { return new Promise((ok, mal) => { const s = documen
 /* Plantillas para partir un local nuevo */
 const PLANTILLAS = {
   restaurante: { ic: '🍽️', t: 'Restaurante', d: 'Comedor con barra y terraza, con una carta de ejemplo para editar' },
-  mirador: { ic: '🌃', t: 'Bar mirador / sky bar', d: 'Salón con barra, terraza con vista, ambiente de noche y la carta de comida del Piso 21' },
+  bar: { ic: '🍻', t: 'Bar / pub', d: 'Puestos de barra y mesas altas, tragos y picoteo, ambiente de noche' },
+  mirador: { ic: '🌃', t: 'Sky bar / terraza', d: 'Salón con barra y terraza con vista, coctelería y tablas, ambiente de noche' },
+  cafeteria: { ic: '☕', t: 'Cafetería', d: 'Mesas chicas y barra de café, cafés, pastelería y sándwiches, con tiempos más cortos' },
   vacio: { ic: '⬜', t: 'En blanco', d: 'Un salón vacío para armarlo desde cero' },
 };
+const prodBarra = (...a) => ({ ...prod(...a), est: 'barra' });
 function plantillaLocal(tipo = 'restaurante') {
   if (tipo === 'mirador') return plantillaMirador();
+  if (tipo === 'bar') return plantillaBar();
+  if (tipo === 'cafeteria') return plantillaCafeteria();
   const t = seed().sedes.vistamare;
   t.staff = ['Mesero 1', 'Mesero 2'].map(nombre => ({ id: uid(), nombre }));
   return t;
@@ -2628,8 +2649,8 @@ function plantillaMirador() {
   const t = sedeBase();
   t.config.servicios = [{ ini: '13:00', fin: '16:30' }, { ini: '18:00', fin: '23:59' }];
   t.config.estilo = 'noche';
-  const zs = { id: uid(), nombre: 'Salón Piso 21', ancho: 20, fondo: 12, piso: 'piedra', tipo: 'interior', barra: true, plantas: true };
-  const zt = { id: uid(), nombre: 'Terraza Mirador', ancho: 18, fondo: 8, piso: 'deck', tipo: 'terraza', barra: false, plantas: true };
+  const zs = { id: uid(), nombre: 'Salón', ancho: 20, fondo: 12, piso: 'piedra', tipo: 'interior', barra: true, plantas: true };
+  const zt = { id: uid(), nombre: 'Terraza con vista', ancho: 18, fondo: 8, piso: 'deck', tipo: 'terraza', barra: false, plantas: true };
   t.zonas = [zs, zt]; t.zonaActual = zs.id; let n = 1;
   [-7.5, -3.75, 0, 3.75, 7.5].forEach(x => t.mesas.push(mesaN(zs.id, n++, 'circular', 2, x, -2.4)));
   [-6, -2, 2, 6].forEach(x => t.mesas.push(mesaN(zs.id, n++, 'cuadrada', 4, x, 1.1)));
@@ -2638,18 +2659,61 @@ function plantillaMirador() {
   [-6.5, -2.2, 2.2, 6.5].forEach(x => t.mesas.push(mesaN(zt.id, n++, 'circular', 2, x, -2)));
   [-4.5, 0, 4.5].forEach(x => t.mesas.push(mesaN(zt.id, n++, 'cuadrada', 4, x, 1.6)));
   t.carta = [
-    // Clásicas del 21 (2 personas)
-    ['Mix 21', 'Entradas', 27900, 14], ['Chorrillana', 'Entradas', 17900, 14], ['Canasta empanadas de queso (4)', 'Entradas', 14000, 10],
-    ['Canasta empanadas de atún (4)', 'Entradas', 16000, 10], ['Papas cheddar', 'Entradas', 13900, 9],
-    // Tablas para compartir (2 personas)
-    ['Tabla Bellavista', 'Fondos', 37900, 20], ['Tabla Morrina', 'Fondos', 28900, 16], ['Crudo 21', 'Fondos', 19900, 10],
-    ['Pulpo parrillero', 'Fondos', 28900, 18], ['Meat Lovers', 'Fondos', 37900, 20],
-    // Platos calientes
-    ['Risotto de ají amarillo y lomo saltado', 'Fondos', 20900, 20], ['Risotto de camarones', 'Fondos', 18900, 20], ['Risotto de champiñón (vegetariano)', 'Fondos', 17900, 18],
-    ['Risotto al pesto y filete a la bordelesa', 'Fondos', 20900, 22], ['Rice thai de ave', 'Fondos', 17900, 14], ['Rice thai de res', 'Fondos', 18900, 14],
-    ['Rice thai de camarón', 'Fondos', 18900, 14], ['Pad thai de camarón', 'Fondos', 18900, 14], ['Pad thai de verduras', 'Fondos', 15900, 12], ['Lomo saltado', 'Fondos', 19900, 15],
-  ].map(a => prod(...a));
+    ...[['Pisco sour', 'Coctelería', 5900, 3], ['Mojito', 'Coctelería', 6500, 4], ['Gin tonic', 'Coctelería', 7500, 3], ['Aperol spritz', 'Coctelería', 7900, 3],
+      ['Margarita', 'Coctelería', 6900, 4], ['Mocktail de la casa (sin alcohol)', 'Coctelería', 5500, 4], ['Espumante (copa)', 'Coctelería', 6500, 1]].map(a => prodBarra(...a)),
+    ['Schop', 'Bebidas', 4500, 1], ['Copa de vino', 'Bebidas', 5500, 1], ['Bebida / agua', 'Bebidas', 2500, 1],
+    ['Ceviche mixto', 'Para compartir', 15900, 10], ['Tabla de quesos y embutidos', 'Para compartir', 18900, 8], ['Tabla mar y tierra', 'Para compartir', 29900, 18],
+    ['Empanaditas de queso (6)', 'Para compartir', 8900, 10], ['Papas rústicas', 'Para compartir', 7900, 9],
+    ['Risotto de camarones', 'Platos', 18900, 20], ['Lomo saltado', 'Platos', 19900, 15], ['Salmón grillado', 'Platos', 18500, 16], ['Bowl vegetariano', 'Platos', 14900, 12],
+    ['Cheesecake de maracuyá', 'Postres', 5900, 3], ['Volcán de chocolate', 'Postres', 6500, 9],
+  ];
   t.staff = ['Mesero 1', 'Mesero 2', 'Bartender'].map(nombre => ({ id: uid(), nombre }));
+  return t;
+}
+function plantillaBar() {
+  const t = sedeBase();
+  t.config.servicios = [{ ini: '18:00', fin: '23:59' }, { ini: '00:00', fin: '03:00' }];
+  t.config.estilo = 'noche';
+  t.config.umbrales = { sinPedido: 6, cocinaExtra: 5, servir: 3, cuenta: 6, limpieza: 6 };
+  const zb = { id: uid(), nombre: 'Salón', ancho: 18, fondo: 12, piso: 'madera', tipo: 'interior', barra: true, plantas: false };
+  t.zonas = [zb]; t.zonaActual = zb.id; let n = 1;
+  [-6.5, -3.25, 0, 3.25, 6.5].forEach(x => t.mesas.push(mesaN(zb.id, n++, 'circular', 2, x, -1)));
+  [-6, -2, 2, 6].forEach(x => t.mesas.push(mesaN(zb.id, n++, 'cuadrada', 4, x, 2.2)));
+  [-3.5, 3.5].forEach(x => t.mesas.push(mesaN(zb.id, n++, 'rectangular', 6, x, 4.6)));
+  [-4, -2.4, -0.8, 0.8, 2.4, 4].forEach((x, i) => t.mesas.push(mesaN(zb.id, i + 1, 'barra', 1, x, -zb.fondo / 2 + 1.6)));
+  t.carta = [
+    ...[['Pisco sour', 'Tragos', 5500, 3], ['Piscola', 'Tragos', 5000, 1], ['Mojito', 'Tragos', 6000, 4], ['Gin tonic', 'Tragos', 6900, 2],
+      ['Ron con cola', 'Tragos', 5000, 1], ['Michelada', 'Tragos', 5500, 3], ['Tequila (shot)', 'Tragos', 3500, 1]].map(a => prodBarra(...a)),
+    ['Schop', 'Cervezas', 3900, 1], ['Cerveza artesanal', 'Cervezas', 4900, 1], ['Cerveza sin alcohol', 'Cervezas', 3500, 1],
+    ['Bebida', 'Bebidas', 2200, 1], ['Agua mineral', 'Bebidas', 2000, 1],
+    ['Papas fritas', 'Para picar', 5900, 8], ['Chorrillana', 'Para picar', 14900, 14], ['Empanaditas de queso (6)', 'Para picar', 7900, 10],
+    ['Alitas BBQ', 'Para picar', 9900, 15], ['Tabla de picoteo', 'Para picar', 16900, 12], ['Nachos con queso', 'Para picar', 7500, 8],
+    ['Hamburguesa clásica', 'Platos', 10900, 15], ['Sándwich de lomo', 'Platos', 11900, 14],
+  ].map(p => Array.isArray(p) ? prod(...p) : p);
+  t.carta.forEach(p => { if (p.cat === 'Cervezas') p.est = 'barra'; });
+  t.staff = ['Mesero 1', 'Mesero 2', 'Bartender'].map(nombre => ({ id: uid(), nombre }));
+  return t;
+}
+function plantillaCafeteria() {
+  const t = sedeBase();
+  t.config.servicios = [{ ini: '08:00', fin: '20:00' }];
+  t.config.umbrales = { sinPedido: 5, cocinaExtra: 3, servir: 2, cuenta: 5, limpieza: 4 };
+  const zs = { id: uid(), nombre: 'Salón', ancho: 14, fondo: 10, piso: 'madera', tipo: 'interior', barra: true, plantas: true };
+  const zv = { id: uid(), nombre: 'Vereda', ancho: 12, fondo: 6, piso: 'deck', tipo: 'terraza', barra: false, plantas: true };
+  t.zonas = [zs, zv]; t.zonaActual = zs.id; let n = 1;
+  [-5, -1.7, 1.7, 5].forEach(x => t.mesas.push(mesaN(zs.id, n++, 'cuadrada', 2, x, -0.6)));
+  [-4.5, 0, 4.5].forEach(x => t.mesas.push(mesaN(zs.id, n++, 'circular', 4, x, 2.7)));
+  [-3, -1.5, 0, 1.5, 3].forEach((x, i) => t.mesas.push(mesaN(zs.id, i + 1, 'barra', 1, x, -zs.fondo / 2 + 1.6)));
+  [-4.5, -1.5, 1.5, 4.5].forEach(x => t.mesas.push(mesaN(zv.id, n++, 'circular', 2, x, 0)));
+  t.carta = [
+    ...[['Espresso', 'Cafés', 2200, 2], ['Americano', 'Cafés', 2500, 2], ['Cortado', 'Cafés', 2600, 2], ['Capuchino', 'Cafés', 3200, 3],
+      ['Latte', 'Cafés', 3300, 3], ['Mocaccino', 'Cafés', 3600, 3], ['Té o infusión', 'Cafés', 2200, 2], ['Chocolate caliente', 'Cafés', 3500, 3]].map(a => prodBarra(...a)),
+    ['Jugo natural', 'Bebidas', 3500, 3], ['Limonada', 'Bebidas', 3200, 2], ['Agua mineral', 'Bebidas', 1800, 1],
+    ['Medialuna', 'Pastelería', 1500, 1], ['Kuchen del día', 'Pastelería', 3200, 1], ['Torta mil hojas', 'Pastelería', 3800, 1], ['Brownie', 'Pastelería', 2800, 1], ['Cheesecake', 'Pastelería', 3900, 1],
+    ['Tostadas con palta', 'Sándwiches', 4500, 5], ['Croissant jamón queso', 'Sándwiches', 4200, 4], ['Sándwich ave palta', 'Sándwiches', 6500, 7], ['Barros Luco', 'Sándwiches', 7500, 8],
+  ].map(p => Array.isArray(p) ? prod(...p) : p);
+  t.carta.forEach(p => { if (p.cat === 'Pastelería') p.est = 'barra'; });
+  t.staff = ['Barista', 'Mesero 1'].map(nombre => ({ id: uid(), nombre }));
   return t;
 }
 function elegirPlantilla(nombre) {
@@ -2746,7 +2810,7 @@ const Nube = {
         d.zonas = tpl.zonas; d.mesas = tpl.mesas;
         if (!d.carta.length) d.carta = tpl.carta;
         if (!d.staff.length) d.staff = tpl.staff;
-        d.config = { ...d.config, servicios: tpl.config.servicios, ...(tpl.config.estilo ? { estilo: tpl.config.estilo } : {}) };
+        d.config = { ...d.config, servicios: tpl.config.servicios, umbrales: { ...d.config.umbrales, ...tpl.config.umbrales }, ...(tpl.config.estilo ? { estilo: tpl.config.estilo } : {}) };
         toast('Plantilla cargada. Edítala en “Editar plano” y Configuración.');
       }
     }
