@@ -2,12 +2,14 @@
 
 Una página para mostrar Aforia funcionando, sin crear cuentas ni tocar la base real. Tiene dos pantallas conectadas: el **panel del garzón** (la app real, `SMR.html`) y el **celular del cliente** (la página real del QR, `mesa.html`). La "nube" es la simulada de las pruebas: los datos quedan solo en el navegador de quien la abre.
 
-Al abrirla, prepara sola un local de ejemplo ("Cavancha", plantilla de restaurante) y sienta dos mesas. Luego se pide desde el celular con el código de la mesa, se confirma en el panel y el estado vuelve al celular. "Empezar de nuevo" borra todo y lo arma otra vez.
+Al abrirla, prepara sola un local de ejemplo con dos semanas de operación simulada (para que la analítica tenga datos) y sienta dos mesas. Luego se pide desde el celular con el código de la mesa, se confirma en el panel y el estado vuelve al celular.
+
+Arriba se elige el **tipo de local** (restaurante, bar / pub, sky bar o cafetería): la demo se vuelve a armar con el plano, la carta, el ambiente y los tiempos de alerta de ese tipo. El botón **Guía** muestra el recorrido para presentarla en unos 10 minutos. "Empezar de nuevo" borra todo y lo arma otra vez con el tipo elegido.
 
 ## Archivos
 
 - `pagina.html`: la página de la demo (panel y celular lado a lado; en el teléfono, por pestañas). Prepara el local usando la misma app, como lo haría una persona.
-- `arranque.js`: se carga antes que la app en cada pantalla. Acepta solas las confirmaciones, deja la sesión de la demo iniciada y usa memoria si el navegador no permite guardar datos.
+- `arranque.js`: se carga antes que la app en cada pantalla. Acepta solas las confirmaciones, deja la sesión de la demo iniciada, usa memoria si el navegador no permite guardar datos y no instala el modo sin conexión.
 - `armar.sh`: arma la demo completa en `demo/dist/` con el código actual del sistema. `demo/dist/` no se guarda en el repositorio.
 
 ## Actualizarla después de un cambio

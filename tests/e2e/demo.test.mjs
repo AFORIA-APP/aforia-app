@@ -31,3 +31,33 @@ test('la demo en vivo se arma y el pedido viaja del celular al panel y de vuelta
     assert.deepEqual(errores, []);
   } finally { await ctx.close(); await browser.close(); }
 });
+
+test('la demo trae historial para la analítica, guía para presentar y cambia de tipo de local', async () => {
+  execFileSync('bash', ['demo/armar.sh'], { stdio: 'ignore' });
+  const { url } = await servidorCompartido();
+  const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await ctx.route(/fonts\.(googleapis|gstatic)/, r => r.abort());
+  const p = await ctx.newPage(), errores = [];
+  p.on('pageerror', e => errores.push(e.message));
+  const panel = () => p.frames().find(f => f.url().endsWith('/app.html'));
+  const datos = () => panel().evaluate(() => { const d = SMR.S().sedes[SMR.S().sede];
+    return { demo: d.visitas.filter(v => v.demo).length, local: SMR.Nube.local.nombre, carta: d.carta.map(x => x.nom) }; });
+  try {
+    await p.goto(`${url}/demo/dist/index.html`);
+    await p.waitForSelector('#carga', { state: 'hidden', timeout: 120000 });
+    let d = await datos();
+    assert.ok(d.demo > 50, `historial de ejemplo: ${d.demo} visitas`);
+    assert.equal(d.local, 'Restaurante Demo');
+    await p.click('#guia-btn'); assert.equal(await p.isVisible('#guia'), true);
+    assert.ok(await p.locator('#guia li').count() >= 5, 'la guía tiene los pasos de la presentación');
+    await p.click('#guia [data-cerrar]'); assert.equal(await p.isVisible('#guia'), false);
+    await p.selectOption('#tipo', 'cafeteria');
+    await p.waitForSelector('#carga', { state: 'hidden', timeout: 120000 });
+    d = await datos();
+    assert.equal(d.local, 'Cafetería Demo'); assert.ok(d.carta.includes('Capuchino')); assert.ok(d.demo > 50);
+    assert.equal(await p.inputValue('#tipo'), 'cafeteria', 'recuerda el tipo elegido');
+    await p.frameLocator('#cel').locator('body', { hasText: 'Cafetería Demo' }).waitFor({ timeout: 8000 });
+    assert.deepEqual(errores, []);
+  } finally { await ctx.close(); await browser.close(); }
+});
