@@ -190,12 +190,12 @@ table.t tr:hover td{background:#f8fafc}
 #ov-zonas{top:14px;left:14px;display:flex;gap:6px;flex-wrap:wrap;max-width:46%}
 .zt{border:1px solid var(--line);background:#fff;border-radius:10px;padding:7px 12px;font-weight:700;font-size:12px}
 .zt.on{background:var(--brand);border-color:var(--brand);color:#fff}
-#ov-kpis{top:14px;right:14px;display:flex;gap:4px}
+#ov-kpis{top:14px;right:14px;display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;max-width:calc(54% - 34px)}
 #ov-kpis div{padding:4px 12px;border-right:1px solid var(--line)}
 #ov-kpis div:last-child{border:0}
 #ov-kpis small{display:block;font-size:10px;font-weight:700;color:var(--ink-3);text-transform:uppercase;letter-spacing:.05em;white-space:nowrap}
 #ov-kpis b{font-size:17px;font-variant-numeric:tabular-nums;white-space:nowrap}
-#ov-leyenda{left:14px;bottom:14px;display:flex;gap:4px 14px;flex-wrap:wrap;max-width:60%;font-size:12px;font-weight:600}
+#ov-leyenda{left:14px;bottom:14px;display:flex;gap:4px 14px;flex-wrap:wrap;max-width:max(180px,min(60%,calc(100% - 450px)));font-size:12px;font-weight:600}
 #ov-leyenda span{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 #ov-leyenda i{width:12px;height:12px;border-radius:4px;background:var(--c)}
 #ov-leyenda em{font-style:normal;color:var(--ink-3);font-variant-numeric:tabular-nums}
@@ -468,6 +468,7 @@ const ESTADOS = {
 };
 
 const prod = (nom, cat, pre, prep) => ({ id: uid(), nom, cat, pre, prep, activo: true });
+const prodBarra = (...a) => ({ ...prod(...a), est: 'barra' });
 /* estación que prepara cada producto: bebidas a la barra, el resto a cocina */
 const ESTACIONES = { cocina: 'Cocina', barra: 'Barra' };
 const estProd = p => p.est || (p.cat === 'Bebidas' ? 'barra' : 'cocina');
@@ -2636,7 +2637,6 @@ const PLANTILLAS = {
   cafeteria: { ic: '☕', t: 'Cafetería', d: 'Mesas chicas y barra de café, cafés, pastelería y sándwiches, con tiempos más cortos' },
   vacio: { ic: '⬜', t: 'En blanco', d: 'Un salón vacío para armarlo desde cero' },
 };
-const prodBarra = (...a) => ({ ...prod(...a), est: 'barra' });
 function plantillaLocal(tipo = 'restaurante') {
   if (tipo === 'mirador') return plantillaMirador();
   if (tipo === 'bar') return plantillaBar();

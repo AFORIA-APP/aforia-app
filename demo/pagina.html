@@ -16,6 +16,8 @@ header{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;padding:12px
 .logo{font-weight:800;font-size:24px;letter-spacing:-.02em}.logo i{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--dot);margin-left:2px}
 .logo small{font-weight:600;font-size:14px;color:var(--ink2);margin-left:10px}
 header p{margin:0;color:var(--ink2);font-size:14px;flex:1 1 320px}
+.acc{display:flex;gap:8px;align-items:center;margin-left:auto;flex-wrap:wrap}
+.corto{display:none}
 button,select{font:inherit;font-size:15px;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:9px 14px;min-height:44px;cursor:pointer}
 button:focus-visible,select:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 main{flex:1;display:grid;grid-template-columns:minmax(0,1fr) 430px;min-height:0}
@@ -39,7 +41,8 @@ nav{display:none}
 .badge{display:inline-grid;place-items:center;min-width:22px;height:22px;border-radius:11px;background:var(--dot);color:#fff;font-size:12px;font-weight:800;margin-left:6px;padding:0 6px}
 .badge[hidden]{display:none}
 @media(max-width:1000px){
-  header p{display:none}
+  header p,.logo small{display:none}
+  header{padding:10px 12px}.acc{flex:1;justify-content:flex-end}.acc button,.acc select{padding:8px 10px;font-size:14px}.acc{flex-wrap:nowrap}.largo{display:none}.corto{display:inline;font-size:20px;line-height:1}#reiniciar{min-width:44px}
   nav{display:flex;gap:6px;padding:8px 12px;border-bottom:1px solid var(--line)}
   nav button{flex:1}nav button.on{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:700}
   main{grid-template-columns:minmax(0,1fr)}
@@ -49,6 +52,12 @@ nav{display:none}
   .tel{height:auto;flex:1;max-height:none;min-height:480px;border-radius:0;padding:0;box-shadow:none;background:none}.tel:before{display:none}
   #cel{border-radius:16px;border:1px solid var(--line)}
 }
+#guia{position:fixed;inset:0;z-index:30;background:#0009;display:grid;place-items:center;padding:16px}
+#guia[hidden]{display:none}
+#guia>div{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:20px 22px;max-width:560px;width:100%;max-height:calc(100vh - 32px);overflow:auto}
+#guia h2{margin:0 0 4px;font-size:22px}#guia>div>p{margin:0 0 12px;color:var(--ink2);font-size:14px}
+#guia ol{margin:0 0 16px;padding-left:22px}#guia li{margin:0 0 10px}#guia li b{color:var(--ink)}#guia li span{color:var(--ink2);font-size:14px;display:block}
+#carga button{margin-top:14px}#carga button[hidden]{display:none}
 @media (prefers-reduced-motion:reduce){.barra div{transition:none}}
 </style>
 </head>
@@ -56,7 +65,12 @@ nav{display:none}
 <header>
   <div class="logo">Aforia<i></i><small>Demo en vivo</small></div>
   <p>Pide desde el celular con el código de la mesa y confírmalo en el panel del garzón. Funciona de verdad, con datos de ejemplo guardados solo en este navegador.</p>
-  <button id="reiniciar" type="button">Empezar de nuevo</button>
+  <div class="acc">
+    <label for="tipo" style="position:absolute;left:-9999px">Tipo de local</label>
+    <select id="tipo"><option value="restaurante">🍽️ Restaurante</option><option value="bar">🍻 Bar / pub</option><option value="mirador">🌃 Sky bar</option><option value="cafeteria">☕ Cafetería</option></select>
+    <button id="guia-btn" type="button">Guía</button>
+    <button id="reiniciar" type="button" aria-label="Empezar de nuevo" title="Empezar de nuevo"><span class="largo">Empezar de nuevo</span><span class="corto" aria-hidden="true">↺</span></button>
+  </div>
 </header>
 <nav aria-label="Pantallas">
   <button type="button" data-v="cel" class="on">Celular del cliente</button>
@@ -71,7 +85,21 @@ nav{display:none}
     <p class="nota">Para sentar otra mesa, tócala en la sala 3D del panel. Datos de ejemplo.</p>
   </section>
 </main>
-<div id="carga" role="status" aria-live="polite"><div><h2>Preparando el local de demostración</h2><p id="carga-txt">Abriendo el panel…</p><div class="barra"><div id="carga-bar"></div></div></div></div>
+<div id="carga" role="status" aria-live="polite"><div><h2>Preparando el local de demostración</h2><p id="carga-txt">Abriendo el panel…</p><div class="barra"><div id="carga-bar"></div></div><button type="button" id="carga-reiniciar" hidden>Empezar de nuevo</button></div></div>
+<div id="guia" hidden role="dialog" aria-modal="true" aria-labelledby="guia-t"><div>
+  <h2 id="guia-t">Cómo presentar Aforia</h2>
+  <p>Un recorrido de unos 10 minutos. Todo funciona de verdad; los datos son de ejemplo.</p>
+  <ol>
+    <li><b>La sala en 3D.</b><span>Cada color es el estado de la mesa: libre, esperando pedido, en cocina, comiendo, cuenta pedida. Toca una mesa para ver su ficha y su código.</span></li>
+    <li><b>El cliente pide desde su celular.</b><span>En "Celular del cliente", escribe el código de la mesa, elige de la carta y envía. Prueba una nota o un aviso de alergia.</span></li>
+    <li><b>El garzón confirma.</b><span>En el panel aparece "🔔 solicitud": ábrela, ajusta cantidades si hace falta y confirma. Recién ahí pasa a cocina o barra.</span></li>
+    <li><b>Cocina y barra.</b><span>Cada estación ve solo lo suyo y marca "Listo". El cliente ve el avance en su celular.</span></li>
+    <li><b>Cobro en Caja.</b><span>Abre la caja, cobra en efectivo, tarjeta o dividido, y emite la boleta de prueba.</span></li>
+    <li><b>Analítica.</b><span>Dos semanas de operación de ejemplo: tiempos de espera, rotación de mesas, ventas por hora y por plato.</span></li>
+    <li><b>Se adapta a cada negocio.</b><span>Cambia el tipo de local arriba (restaurante, bar, sky bar, cafetería): cambian el plano, la carta, el ambiente y los tiempos de alerta.</span></li>
+  </ol>
+  <button type="button" data-cerrar>Entendido</button>
+</div></div>
 <script>
 {
   const $ = s => document.querySelector(s), dormir = ms => new Promise(r => setTimeout(r, ms));
@@ -86,6 +114,9 @@ nav{display:none}
   const D = () => { const S = win().SMR.S(); return S.sedes[S.sede]; };
   const sincronizado = () => esperar(() => win().SMR?.Nube && !win().SMR.Nube.pendiente());
   const nomMesa = m => m.nombre || (m.forma === 'barra' ? 'Barra ' : 'Mesa ') + m.nro;
+  const TIPOS = { restaurante: 'Restaurante Demo', bar: 'Bar Demo', mirador: 'Sky Bar Demo', cafeteria: 'Cafetería Demo' };
+  const tipo = TIPOS[ls.getItem('DEMO_TIPO')] ? ls.getItem('DEMO_TIPO') : 'restaurante';
+  $('#tipo').value = tipo;
   const abiertas = () => { const d = D(); return d.visitas.filter(v => v.estado === 'activa' && !v.t.pago).map(v => ({ v, m: d.mesas.find(m => m.id === v.mesaId) })).filter(x => x.m).sort((a, b) => a.m.nro - b.m.nro); };
 
   async function sentar(nombre, pax, nro) {
@@ -100,11 +131,13 @@ nav{display:none}
     await click('[data-act="authModo"][data-m="registro"]');
     await llenar('input[name=email]', 'demo@aforia.cl'); await llenar('input[name=clave]', 'demo1234');
     await click('[data-act="registro"]');
-    await llenar('input[name=negocio]', 'Restaurante Demo'); await llenar('input[name=local]', 'Cavancha');
+    await llenar('input[name=negocio]', 'Aforia Demo'); await llenar('input[name=local]', TIPOS[tipo]);
     await click('[data-act="crearNegocio"]');
     paso('Armando la sala en 3D…', 40);
-    await click('[data-act="sede"]'); await click('[data-tpl="restaurante"]');
+    await click('[data-act="sede"]'); await click(`[data-tpl="${tipo}"]`);
     await esperar(() => win().SMR?.S()?.sede && D().mesas.length); await dormir(1500); await sincronizado();
+    paso('Generando dos semanas de operación de ejemplo…', 55);
+    await dormir(50); win().SMR.generarHistorial(14, [win().SMR.S().sede]); win().SMR.changed(); await sincronizado();
     paso('Sentando a las primeras mesas…', 70);
     await sentar('Familia Rojas', 4); await sentar('Mesa de Camila', 2, 5);
     win().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); doc().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
@@ -131,11 +164,17 @@ nav{display:none}
     main.dataset.v = b.dataset.v; document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b));
     if (b.dataset.v === 'panel') win().dispatchEvent(new Event('resize'));
   }));
-  $('#reiniciar').addEventListener('click', () => {
+  const guia = $('#guia');
+  $('#guia-btn').addEventListener('click', () => { guia.hidden = false; guia.querySelector('[data-cerrar]').focus(); });
+  guia.addEventListener('click', e => { if (e.target === guia || e.target.closest('[data-cerrar]')) { guia.hidden = true; $('#guia-btn').focus(); } });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !guia.hidden) { guia.hidden = true; $('#guia-btn').focus(); } });
+  $('#tipo').addEventListener('change', e => { ls.setItem('DEMO_TIPO', e.target.value); reiniciar(); });
+  const reiniciar = () => {
     for (const k of ['MOCK_DB', 'MOCK_DB_SOL', 'DEMO_USER', 'DEMO_LISTO', 'SMR_3D_V1']) ls.removeItem(k);
     try { for (const k of Object.keys(localStorage)) if (k.startsWith('aforia.') || k.startsWith('SMR')) localStorage.removeItem(k); sessionStorage.clear(); } catch {}
     location.reload();
-  });
+  };
+  $('#reiniciar').addEventListener('click', reiniciar); $('#carga-reiniciar').addEventListener('click', reiniciar);
   (async () => {
     try {
       P.src = 'app.html'; await new Promise(r => P.addEventListener('load', r, { once: true }));
@@ -144,7 +183,7 @@ nav{display:none}
       await esperar(() => win().SMR?.S()?.sede && win().SMR.Nube?.local); paso('Listo', 100);
       opciones(); setInterval(opciones, 1500);
       await dormir(300); $('#carga').hidden = true;
-    } catch (e) { paso('No se pudo preparar la demo: ' + e.message + '. Toca "Empezar de nuevo".', 100); $('#carga').hidden = true; }
+    } catch (e) { paso('No se pudo preparar la demo: ' + e.message + '.', 100); $('#carga-reiniciar').hidden = false; }
   })();
 }
 </script>
